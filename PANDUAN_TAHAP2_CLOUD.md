@@ -19,12 +19,9 @@ Semua kode Python di folder ini sudah **100% siap Cloud Hybrid**! Ikuti 4 langka
 *(Tenang: file `.gitignore` sudah mengamankan folder `data/`, jadi PIN dan API Key lokalmu TIDAK akan pernah ikut ter-upload ke GitHub!)*
 
 1. Buat repository baru (pilih **Private** supaya makin aman!) di **https://github.com/new**, beri nama `pyvault-brain`.
-2. Buka terminal / PowerShell di folder projek ini, lalu jalankan perintah yang diberikan GitHub:
+2. Buka PowerShell, lalu pindah ke folder projek ini dan push (karena `git init` & `git commit` sudah disiapkan otomatis):
    ```powershell
-   git init
-   git add .
-   git commit -m "PyVault Brain Hybrid Cloud"
-   git branch -M main
+   cd "V:\New folder (2)\New folder\projek brainstroming aja"
    git remote add origin https://github.com/USERNAME_KAMU/pyvault-brain.git
    git push -u origin main
    ```
