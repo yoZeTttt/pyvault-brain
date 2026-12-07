@@ -1,0 +1,9 @@
+{
+  "name": "PyVault Brain",
+  "short_name": "PyVault",
+  "description": "Multi-SSD Explorer (C: & H:), Personal Vault, dan AI Second Brain",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#2563eb"
+}

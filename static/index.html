@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <title>PyVault Brain — Hybrid Cloud 24/7 & SSD Explorer</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-2: #1c2842;
+      --border: #283655;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding-bottom: 78px;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .container { max-width: 920px; margin: 0 auto; padding: 14px; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      background: rgba(11, 17, 32, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+    }
+    .topbar-inner {
+      max-width: 920px; margin: 0 auto;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb, #06b6d4);
+      display: flex; align-items: center; justify-content: center; font-size: 18px;
+    }
+    .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -0.2px; }
+    .brand-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .dot-online { width: 8px; height: 8px; border-radius: 50%; background: var(--success); display: inline-block; box-shadow: 0 0 8px var(--success); }
+    .dot-offline { width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block; }
+
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px;
+      margin-bottom: 14px;
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      text-decoration: none;
+      transition: 0.15s ease;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .btn-danger { color: #fca5a5; border-color: #7f1d1d; background: rgba(127,29,29,0.25); }
+
+    .input, select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    .input:focus, select:focus { border-color: var(--primary); }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .pill-row {
+      display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px;
+      scrollbar-width: none;
+    }
+    .pill-row::-webkit-scrollbar { display: none; }
+    .pill {
+      white-space: nowrap;
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .pill.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+    .prog-track { width: 100%; height: 7px; background: var(--bg); border-radius: 99px; overflow: hidden; margin-top: 8px; }
+    .prog-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #06b6d4); border-radius: 99px; transition: width 0.25s; }
+
+    .item-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 8px;
+      transition: 0.15s;
+    }
+    .item-row.clickable { cursor: pointer; }
+    .item-row.clickable:hover { border-color: var(--primary); background: var(--surface-2); }
+    .item-main { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
+    .item-icon {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: var(--surface-2);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; flex-shrink: 0;
+    }
+    .item-info { min-width: 0; flex: 1; }
+    .item-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .badge {
+      font-size: 10.5px; padding: 2px 7px; border-radius: 6px;
+      background: var(--surface-2); color: #93c5fd; font-weight: 600;
+    }
+    .badge-big { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .item-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    .breadcrumb {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+      font-size: 12px; background: var(--surface); border: 1px solid var(--border);
+      padding: 9px 12px; border-radius: 10px; margin-bottom: 10px;
+    }
+    .crumb { color: #60a5fa; cursor: pointer; font-weight: 600; }
+    .crumb:hover { text-decoration: underline; }
+    .crumb-sep { color: var(--muted); margin: 0 2px; }
+
+    .bottom-nav {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
+      background: rgba(19, 28, 49, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      display: flex; justify-content: space-around;
+      padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+    }
+    .nav-btn {
+      background: none; border: none; color: var(--muted);
+      font-size: 11px; font-weight: 600;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      cursor: pointer; padding: 4px 12px; border-radius: 10px;
+    }
+    .nav-btn .ico { font-size: 19px; }
+    .nav-btn.active { color: #60a5fa; }
+
+    .chat-box {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px;
+      height: 330px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+      margin-bottom: 10px;
+    }
+    .bubble { max-width: 86%; padding: 10px 13px; border-radius: 12px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+    .bubble-user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 3px; }
+    .bubble-ai { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+
+    .overlay {
+      position: fixed; inset: 0; z-index: 100;
+      background: rgba(6, 10, 20, 0.88);
+      backdrop-filter: blur(8px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; width: 100%; max-width: 440px; padding: 20px;
+      max-height: 90vh; overflow-y: auto;
+    }
+    .hidden { display: none !important; }
+
+    .toast {
+      position: fixed; bottom: 82px; left: 50%; transform: translateX(-50%);
+      background: #1e293b; border: 1px solid var(--primary); color: #fff;
+      padding: 10px 16px; border-radius: 99px; font-size: 12.5px; font-weight: 600;
+      z-index: 120; box-shadow: 0 8px 25px rgba(0,0,0,0.45);
+      white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== LOGIN PIN OVERLAY ==================== -->
+  <div id="loginOverlay" class="overlay hidden">
+    <div class="modal" style="text-align:center;">
+      <div style="font-size:38px; margin-bottom:8px;">🔐</div>
+      <h2 style="font-size:18px; margin-bottom:4px;">Masuk ke PyVault Brain</h2>
+      <p style="font-size:12.5px; color:var(--muted); margin-bottom:16px;">
+        Masukkan PIN keamanan untuk mengakses Cloud Vault 24/7 & SSD PC (Default: <b>1234</b>)
+      </p>
+      <input id="pinInput" type="password" inputmode="numeric" placeholder="Masukkan PIN..." class="input" style="text-align:center; font-size:18px; letter-spacing:4px; margin-bottom:12px;" onkeydown="if(event.key==='Enter') doLogin()" />
+      <button onclick="doLogin()" class="btn btn-primary" style="width:100%; padding:11px;">Buka Brankas & SSD →</button>
+      <div id="loginErr" style="color:var(--danger); font-size:12px; margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- ==================== QR CODE MODAL (WIFI & 4G/5G TUNNEL) ==================== -->
+  <div id="qrModal" class="overlay hidden" onclick="if(event.target===this) toggleModal('qrModal', false)">
+    <div class="modal" style="text-align:center;">
+      <h3 style="font-size:16px; margin-bottom:8px;">📱 Buka di HP Tanpa Kabel USB</h3>
+      <div style="display:flex; gap:8px; justify-content:center; margin-bottom:12px;">
+        <button id="btnQrWifi" onclick="switchQrMode('local')" class="btn btn-primary btn-sm">📶 Wi-Fi Rumah</button>
+        <button id="btnQrTunnel" onclick="switchQrMode('tunnel')" class="btn btn-sm">🌍 Kuota 4G/5G Luar</button>
+      </div>
+      <div style="background:#fff; padding:12px; border-radius:14px; display:inline-block; margin-bottom:12px;">
+        <img id="qrImage" src="" alt="QR Code" style="width:200px; height:200px; display:block;" />
+      </div>
+      <div id="qrUrlText" style="font-family:monospace; font-size:13px; font-weight:700; color:#60a5fa; margin-bottom:14px; word-break:break-all;"></div>
+      <button onclick="toggleModal('qrModal', false)" class="btn" style="width:100%;">Tutup</button>
+    </div>
+  </div>
+
+  <!-- ==================== SETTINGS & CLOUD SYNC MODAL ==================== -->
+  <div id="settingsModal" class="overlay hidden" onclick="if(event.target===this) toggleModal('settingsModal', false)">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="font-size:16px;">⚙️ Pengaturan Hybrid & Cloud 24/7</h3>
+        <button onclick="toggleModal('settingsModal', false)" class="btn btn-sm">✕</button>
+      </div>
+
+      <div id="cloudNoticeInSettings" class="hidden" style="padding:10px; border-radius:10px; background:var(--bg); border:1px solid var(--border); font-size:12px; color:var(--muted); margin-bottom:12px;">
+        🌐 Kamu sedang membuka dari <b>Server Cloud Vercel</b>. Pengaturan Environment Variables dikelola lewat dashboard Vercel, sedangkan Pintasan Folder SSD diatur saat PC Rumah menyala.
+      </div>
+
+      <!-- Tambah Pintasan Folder SSD (Hanya tampil jika PC Online) -->
+      <div id="pcMountSettingsBlock" style="margin-bottom:16px; padding-bottom:14px; border-bottom:1px solid var(--border);">
+        <div style="font-size:13px; font-weight:700; margin-bottom:6px;">➕ Tambah Pintasan Folder di SSD C: / H:</div>
+        <input id="newMountLabel" class="input" placeholder="Nama tombol (misal: 🎮 Game SSD H)" style="margin-bottom:8px;" />
+        <input id="newMountPath" class="input" placeholder="Path di PC (misal: H:\Games atau C:\Kerjaan)" style="margin-bottom:8px; font-family:monospace;" />
+        <button onclick="createNewMount()" class="btn btn-primary btn-sm" style="width:100%;">+ Tambahkan Pintasan SSD</button>
+        <div id="settingsMountList" style="margin-top:10px; display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+
+      <!-- Pengaturan Cloud Supabase, PIN, & AI (Di PC) -->
+      <div id="localSettingsForm" style="display:flex; flex-direction:column; gap:10px;">
+        <div>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">☁️ Supabase Project URL (Untuk Cloud Vault 24/7 saat PC Mati)</label>
+          <input id="setSupabaseUrl" class="input" placeholder="https://xxxx.supabase.co" />
+        </div>
+        <div>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🔑 Supabase Secret / Service Role Key</label>
+          <input id="setSupabaseKey" type="password" class="input" placeholder="eyJhbGciOi..." />
+        </div>
+        <div>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🧠 Gemini API Key (Opsional — untuk Gemini 2.5 Flash AI)</label>
+          <input id="setGeminiKey" type="password" class="input" placeholder="AIzaSy..." />
+        </div>
+        <div>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🔐 Ubah PIN Keamanan</label>
+          <input id="setPin" type="password" class="input" placeholder="Kosongkan jika tidak ingin diubah" />
+        </div>
+        <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+          <input id="setHideSys" type="checkbox" checked />
+          Sembunyikan folder sistem Windows (C:\Windows, $Recycle.Bin, dll)
+        </label>
+        <button onclick="saveSettings()" class="btn btn-primary" style="margin-top:4px;">💾 Simpan ke PC</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOP BAR ==================== -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon">🧠</div>
+        <div>
+          <div class="brand-title">PyVault Brain</div>
+          <div class="brand-sub">
+            <span id="statusDot" class="dot-online"></span>
+            <span id="sysStatusText">Memuat status...</span>
+          </div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btnTopQr" onclick="openQrModal()" class="btn btn-sm" title="Scan QR dari HP">📱 QR HP</button>
+        <button onclick="openSettingsModal()" class="btn btn-sm" title="Pengaturan">⚙️</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="container">
+
+    <!-- TAB 1: HOME & QUICK DROP -->
+    <section id="sec-home">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="font-size:13px; font-weight:700;">⚡ Status SSD PC Rumah</span>
+        <button onclick="refreshSystemAndMounts()" class="btn btn-sm">🔄 Refresh</button>
+      </div>
+      <div id="homeSsdCards" class="grid-2" style="margin-bottom:14px;"></div>
+
+      <!-- Quick Upload Dropzone -->
+      <div class="card">
+        <div style="font-size:14px; font-weight:700; margin-bottom:4px;">🚀 Kirim File Tanpa Kabel USB</div>
+        <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">
+          Upload ke <b>Cloud Vault 24/7</b> (tetap bisa di-download walau PC mati) atau kirim langsung ke <b>SSD PC</b>.
+        </p>
+        <input type="file" id="quickFileInput" class="hidden" multiple onchange="handleQuickUpload(this.files)" />
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button onclick="triggerUpload('vault')" class="btn btn-primary" style="flex:1;">☁️ Upload ke Cloud Vault 24/7</button>
+          <button id="btnQuickUploadSsd" onclick="triggerUpload('ssd')" class="btn" style="flex:1;">⚡ Kirim ke SSD PC</button>
+        </div>
+        <div id="uploadProgWrap" class="hidden" style="margin-top:12px;">
+          <div style="display:flex; justify-content:space-between; font-size:12px;">
+            <span id="uploadProgLabel">Mengirim...</span>
+            <span id="uploadProgPct">0%</span>
+          </div>
+          <div class="prog-track"><div id="uploadProgBar" class="prog-fill" style="width:0%"></div></div>
+        </div>
+      </div>
+
+      <!-- Clipboard Sync -->
+      <div class="card">
+        <div style="font-size:14px; font-weight:700; margin-bottom:8px;">📋 Papan Klip Bersama 24/7 (PC ↔ HP)</div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input id="clipInput" class="input" placeholder="Paste link atau ketik catatan cepat..." onkeydown="if(event.key==='Enter') sendClip()" />
+          <button onclick="sendClip()" class="btn btn-primary">Kirim</button>
+        </div>
+        <div id="clipList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SSD PC EXPLORER (C: & H: + MULTI-FOLDER) -->
+    <section id="sec-ssd" class="hidden">
+      <!-- Panel Saat PC ONLINE -->
+      <div id="ssdOnlineContainer">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+          <div>
+            <h2 style="font-size:16px; font-weight:700;">⚡ Penjelajah SSD PC (C: & H:)</h2>
+            <p style="font-size:12px; color:var(--muted);">Bebas buka subfolder & download file kecil/besar ke HP</p>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <input type="file" id="ssdHereUpload" class="hidden" multiple onchange="uploadFilesToCurrentSsd(this.files)" />
+            <button onclick="document.getElementById('ssdHereUpload').click()" class="btn btn-primary btn-sm">+ Upload Sini</button>
+          </div>
+        </div>
+
+        <div id="ssdPills" class="pill-row" style="margin-bottom:8px;"></div>
+        <div id="ssdUsageBanner" class="card" style="padding:11px 14px; margin-bottom:10px;"></div>
+
+        <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
+          <button id="btnSsdUp" onclick="goUpSsd()" class="btn btn-sm hidden">⬅ Naik</button>
+          <div id="ssdBreadcrumbs" class="breadcrumb" style="margin-bottom:0; flex:1;"></div>
+        </div>
+
+        <div style="margin-bottom:10px;">
+          <input id="ssdSearchInput" class="input" placeholder="🔍 Filter nama file/folder di lokasi ini..." oninput="filterRenderedSsdItems()" />
+        </div>
+
+        <div id="ssdItemsList"></div>
+      </div>
+
+      <!-- Panel Saat PC RUMAH MATI (OFFLINE) -->
+      <div id="ssdOfflineContainer" class="card hidden" style="text-align:center; padding:28px 18px;">
+        <div style="font-size:40px; margin-bottom:10px;">💤</div>
+        <h3 style="font-size:16px; margin-bottom:6px;">PC Rumah Sedang Mati (Offline)</h3>
+        <p style="font-size:13px; color:var(--muted); line-height:1.55; max-width:420px; margin:0 auto 16px;">
+          SSD lokal <b>C:</b> dan <b>H:</b> sedang tidur karena PC di rumah dimatikan. Namun tenang—seluruh file di <b>☁️ Cloud Vault 24/7</b>, <b>📋 Clipboard</b>, dan <b>🧠 Ask AI</b> tetap aktif 100% dan siap kamu download sekarang!
+        </p>
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button onclick="switchTab('vault')" class="btn btn-primary">☁️ Buka Cloud Vault 24/7 →</button>
+          <button onclick="refreshSystemAndMounts()" class="btn">🔄 Cek Ulang Status PC</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: CLOUD VAULT 24/7 -->
+    <section id="sec-vault" class="hidden">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <div>
+          <h2 style="font-size:16px; font-weight:700;">☁️ Cloud Vault 24/7</h2>
+          <p style="font-size:12px; color:var(--muted);">Aktif 24 jam walaupun PC di rumah mati • Pencarian isi dokumen</p>
+        </div>
+        <button onclick="triggerUpload('vault')" class="btn btn-primary btn-sm">+ Upload</button>
+      </div>
+
+      <input id="vaultSearch" class="input" placeholder="🔍 Cari kata/topik di dalam isi PDF, Word, atau catatan..." style="margin-bottom:10px;" oninput="loadVaultFiles()" />
+
+      <div class="pill-row" style="margin-bottom:12px;" id="vaultCatPills">
+        <button class="pill active" onclick="setVaultCat('all', this)">Semua</button>
+        <button class="pill" onclick="setVaultCat('Dokumen', this)">📄 Dokumen</button>
+        <button class="pill" onclick="setVaultCat('Keuangan', this)">🧾 Keuangan</button>
+        <button class="pill" onclick="setVaultCat('Koding', this)">🐍 Koding</button>
+        <button class="pill" onclick="setVaultCat('Media', this)">🖼️ Media</button>
+        <button class="pill" onclick="setVaultCat('Aplikasi', this)">📦 File/ZIP</button>
+      </div>
+
+      <div id="vaultList"></div>
+    </section>
+
+    <!-- TAB 4: ASK AI (SECOND BRAIN) -->
+    <section id="sec-ai" class="hidden">
+      <div style="margin-bottom:10px;">
+        <h2 style="font-size:16px; font-weight:700;">🧠 AI Second Brain (24/7)</h2>
+        <p style="font-size:12px; color:var(--muted);" id="aiModeSubtitle">Tanya jawab & rangkum isi dokumen yang ada di Cloud Vault</p>
+      </div>
+
+      <div style="margin-bottom:10px;">
+        <select id="aiDocSelect">
+          <option value="all">📚 Semua Dokumen di Vault</option>
+        </select>
+      </div>
+
+      <div class="pill-row" style="margin-bottom:10px;">
+        <button class="pill" onclick="askPreset('Rangkumin poin penting dari dokumen ini')">✨ Rangkum poin penting</button>
+        <button class="pill" onclick="askPreset('Cari informasi angka, tanggal, atau total biaya')">💰 Cari angka / tanggal</button>
+        <button class="pill" onclick="askPreset('Apa kesimpulan utama dokumen ini?')">📌 Kesimpulan utama</button>
+      </div>
+
+      <div id="chatBox" class="chat-box">
+        <div class="bubble bubble-ai">Halo! Upload PDF/Word/TXT ke <b>Cloud Vault</b> (atau klik tombol <b>✨ AI</b> saat menjelajahi <b>SSD C: / H:</b>), lalu tanyakan apa saja isinya di sini—bahkan saat PC di rumah sudah mati!</div>
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <input id="aiQuestionInput" class="input" placeholder="Tulis pertanyaanmu..." onkeydown="if(event.key==='Enter') sendAiQuestion()" />
+        <button id="btnSendAi" onclick="sendAiQuestion()" class="btn btn-primary">Tanya</button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== BOTTOM NAVIGATION ==================== -->
+  <nav class="bottom-nav">
+    <button id="nav-home" class="nav-btn active" onclick="switchTab('home')">
+      <span class="ico">🏠</span><span>Home</span>
+    </button>
+    <button id="nav-ssd" class="nav-btn" onclick="switchTab('ssd')">
+      <span class="ico">⚡</span><span>SSD C: & H:</span>
+    </button>
+    <button id="nav-vault" class="nav-btn" onclick="switchTab('vault')">
+      <span class="ico">☁️</span><span>Cloud 24/7</span>
+    </button>
+    <button id="nav-ai" class="nav-btn" onclick="switchTab('ai')">
+      <span class="ico">🧠</span><span>Ask AI</span>
+    </button>
+  </nav>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    let authToken = localStorage.getItem('pyvault_token') || '';
+    let sysInfo = { is_cloud_server: false, pc_online: true, pc_tunnel_url: '', has_supabase: false };
+    // pcApiBase: '' jika dibuka langsung di PC/Tunnel, atau 'https://xxxx.trycloudflare.com' jika dibuka dari Vercel Cloud saat PC Nyala!
+    let pcApiBase = '';
+
+    let mounts = [];
+    let activeMountId = '';
+    let activeSubpath = '';
+    let currentParentSubpath = null;
+    let cachedSsdItems = [];
+    let activeVaultCat = 'all';
+    let pendingUploadTarget = 'vault';
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+    }
+
+    function toggleModal(id, show) {
+      document.getElementById(id).classList.toggle('hidden', !show);
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = opts.headers || {};
+      if (authToken) headers['X-PyVault-Token'] = authToken;
+      if (!(opts.body instanceof FormData) && opts.body && !headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401) {
+        toggleModal('loginOverlay', true);
+        throw new Error('PIN diperlukan');
+      }
+      if (!res.ok) {
+        let errText = 'Terjadi kesalahan (' + res.status + ')';
+        try {
+          const d = await res.json();
+          errText = d.detail || errText;
+        } catch (_) {}
+        throw new Error(errText);
+      }
+      return res.json();
+    }
+
+    async function doLogin() {
+      const pin = document.getElementById('pinInput').value;
+      const errEl = document.getElementById('loginErr');
+      errEl.textContent = '';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errEl.textContent = data.detail || 'PIN salah!';
+          return;
+        }
+        authToken = data.token;
+        localStorage.setItem('pyvault_token', authToken);
+        toggleModal('loginOverlay', false);
+        initApp();
+      } catch (e) {
+        errEl.textContent = 'Gagal terhubung ke server.';
+      }
+    }
+
+    function switchTab(tab) {
+      ['home', 'ssd', 'vault', 'ai'].forEach(t => {
+        document.getElementById('sec-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('nav-' + t).classList.toggle('active', t === tab);
+      });
+      if (tab === 'ssd') {
+        updateSsdOnlinePanels();
+        if (sysInfo.pc_online && activeMountId) browseSsd(activeMountId, activeSubpath);
+      }
+      if (tab === 'vault') loadVaultFiles();
+      if (tab === 'ai') refreshAiDocDropdown();
+    }
+
+    async function refreshSystemAndMounts() {
+      sysInfo = await apiFetch('/api/system/info');
+      const dot = document.getElementById('statusDot');
+      const statusTxt = document.getElementById('sysStatusText');
+
+      if (!sysInfo.is_cloud_server) {
+        pcApiBase = '';
+        dot.className = 'dot-online';
+        const cloudTag = sysInfo.has_supabase ? ' • Cloud 24/7 ✓' : '';
+        statusTxt.textContent = `PC Online${cloudTag}`;
+        document.getElementById('btnTopQr').classList.remove('hidden');
+      } else {
+        document.getElementById('btnTopQr').classList.add('hidden');
+        if (sysInfo.pc_online && sysInfo.pc_tunnel_url) {
+          pcApiBase = sysInfo.pc_tunnel_url.replace(/\/$/, '');
+          dot.className = 'dot-online';
+          statusTxt.textContent = 'PC Rumah: Online (Tunnel SSD Aktif)';
+        } else {
+          pcApiBase = '';
+          dot.className = 'dot-offline';
+          statusTxt.textContent = 'PC Rumah: Mati • Cloud 24/7 Aktif';
+        }
+      }
+
+      document.getElementById('aiModeSubtitle').textContent = sysInfo.has_gemini_key
+        ? '🟢 Mode Gemini AI 24/7 Aktif — Siap menganalisis dokumenmu'
+        : '⚡ Mode Pencarian Pintar Python Aktif (Isi Gemini API Key untuk AI generatif)';
+
+      updateSsdOnlinePanels();
+
+      if (!sysInfo.is_cloud_server || (sysInfo.pc_online && pcApiBase)) {
+        await loadMounts();
+      } else {
+        mounts = [];
+        renderHomeSsdCards();
+      }
+    }
+
+    function updateSsdOnlinePanels() {
+      const canAccessSsd = !sysInfo.is_cloud_server || Boolean(sysInfo.pc_online && pcApiBase);
+      document.getElementById('ssdOnlineContainer').classList.toggle('hidden', !canAccessSsd);
+      document.getElementById('ssdOfflineContainer').classList.toggle('hidden', canAccessSsd);
+      document.getElementById('btnQuickUploadSsd').style.opacity = canAccessSsd ? '1' : '0.45';
+    }
+
+    async function initApp() {
+      try {
+        await refreshSystemAndMounts();
+        await loadClipboard();
+        await loadVaultFiles();
+      } catch (e) {}
+    }
+
+    // ==================== MOUNTS & SSD EXPLORER ====================
+
+    async function loadMounts() {
+      try {
+        const data = await apiFetch(`${pcApiBase}/api/mounts`);
+        mounts = data.mounts || [];
+        if (mounts.length && !mounts.find(m => m.id === activeMountId)) {
+          activeMountId = mounts[0].id;
+          activeSubpath = '';
+        }
+        renderHomeSsdCards();
+        renderSsdPills();
+        renderSettingsMounts();
+      } catch (e) {
+        if (sysInfo.is_cloud_server) {
+          sysInfo.pc_online = false;
+          updateSsdOnlinePanels();
+        }
+        renderHomeSsdCards();
+      }
+    }
+
+    function renderHomeSsdCards() {
+      const box = document.getElementById('homeSsdCards');
+      const canAccessSsd = !sysInfo.is_cloud_server || Boolean(sysInfo.pc_online && pcApiBase);
+
+      if (!canAccessSsd) {
+        box.className = '';
+        box.innerHTML = `
+          <div class="card" style="margin-bottom:0; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <div>
+              <div style="font-size:13.5px; font-weight:700;">💤 PC Rumah Sedang Mati</div>
+              <div style="font-size:12px; color:var(--muted); margin-top:2px;">SSD C: & H: istirahat • Gunakan <b>Cloud Vault 24/7</b> untuk download file & tanya AI.</div>
+            </div>
+            <button onclick="switchTab('vault')" class="btn btn-primary btn-sm" style="flex-shrink:0;">Cloud 24/7 →</button>
+          </div>
+        `;
+        return;
+      }
+
+      box.className = 'grid-2';
+      box.innerHTML = mounts.map(m => {
+        const d = m.disk;
+        const sub = d ? `Sisa ${d.free_fmt} dari ${d.total_fmt}` : m.path;
+        const pct = d ? d.used_percent : 0;
+        return `
+          <div class="card" style="margin-bottom:0; cursor:pointer;" onclick="openMountFromHome('${m.id}')">
+            <div style="font-size:13.5px; font-weight:700; margin-bottom:2px;">${escapeHtml(m.label)}</div>
+            <div style="font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(sub)}</div>
+            ${d ? `<div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openMountFromHome(id) {
+      activeMountId = id;
+      activeSubpath = '';
+      switchTab('ssd');
+    }
+
+    function renderSsdPills() {
+      const box = document.getElementById('ssdPills');
+      box.innerHTML = mounts.map(m => `
+        <button class="pill ${m.id === activeMountId ? 'active' : ''}" onclick="selectMount('${m.id}')">
+          ${escapeHtml(m.label)}
+        </button>
+      `).join('');
+    }
+
+    function selectMount(id) {
+      activeMountId = id;
+      activeSubpath = '';
+      renderSsdPills();
+      browseSsd(id, '');
+    }
+
+    async function browseSsd(mountId, subpath = '') {
+      try {
+        const url = `${pcApiBase}/api/ssd/browse?mount_id=${encodeURIComponent(mountId)}&subpath=${encodeURIComponent(subpath)}`;
+        const data = await apiFetch(url);
+        activeMountId = mountId;
+        activeSubpath = data.current_subpath || '';
+        currentParentSubpath = data.parent_subpath;
+        cachedSsdItems = data.items || [];
+
+        document.getElementById('ssdSearchInput').value = '';
+        renderSsdUsageBanner(mountId, data);
+        renderBreadcrumbs(data.breadcrumbs || []);
+        document.getElementById('btnSsdUp').classList.toggle('hidden', currentParentSubpath === null);
+        renderSsdItems(cachedSsdItems);
+      } catch (e) {
+        showToast('⚠️ ' + e.message);
+      }
+    }
+
+    function goUpSsd() {
+      if (currentParentSubpath !== null) {
+        browseSsd(activeMountId, currentParentSubpath);
+      }
+    }
+
+    function renderSsdUsageBanner(mountId, dirData) {
+      const m = mounts.find(x => x.id === mountId);
+      const banner = document.getElementById('ssdUsageBanner');
+      if (!m || !m.disk) {
+        banner.innerHTML = `<div style="font-size:12px;">📂 Lokasi: <b>${escapeHtml(dirData.display_path)}</b> (${dirData.folder_count} folder, ${dirData.file_count} file)</div>`;
+        return;
+      }
+      banner.innerHTML = `
+        <div style="display:flex; justify-content:space-between; font-size:12px;">
+          <span><b>${escapeHtml(m.label)}</b> • ${dirData.folder_count} folder, ${dirData.file_count} file</span>
+          <span style="color:#4ade80; font-weight:700;">Sisa ${m.disk.free_fmt} / ${m.disk.total_fmt}</span>
+        </div>
+        <div class="prog-track"><div class="prog-fill" style="width:${m.disk.used_percent}%"></div></div>
+      `;
+    }
+
+    function renderBreadcrumbs(crumbs) {
+      const box = document.getElementById('ssdBreadcrumbs');
+      box.innerHTML = crumbs.map((c, idx) => {
+        const sep = idx > 0 ? `<span class="crumb-sep">/</span>` : '';
+        return `${sep}<span class="crumb" onclick="browseSsd('${activeMountId}', '${escapeJs(c.subpath)}')">${escapeHtml(c.label)}</span>`;
+      }).join('');
+    }
+
+    function filterRenderedSsdItems() {
+      const q = document.getElementById('ssdSearchInput').value.trim().toLowerCase();
+      if (!q) {
+        renderSsdItems(cachedSsdItems);
+        return;
+      }
+      renderSsdItems(cachedSsdItems.filter(it => it.name.toLowerCase().includes(q)));
+    }
+
+    function fileIcon(item) {
+      if (item.is_dir) return '📁';
+      const ext = item.ext || '';
+      if (['.mp4', '.mkv', '.avi', '.mov'].includes(ext)) return '🎬';
+      if (['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) return '🖼️';
+      if (['.pdf'].includes(ext)) return '📕';
+      if (['.doc', '.docx', '.txt', '.md'].includes(ext)) return '📄';
+      if (['.zip', '.rar', '.7z'].includes(ext)) return '🗜️';
+      if (['.apk', '.exe', '.msi'].includes(ext)) return '📦';
+      if (['.py', '.js', '.json', '.html', '.csv'].includes(ext)) return '🐍';
+      return '📄';
+    }
+
+    function renderSsdItems(items) {
+      const box = document.getElementById('ssdItemsList');
+      if (!items.length) {
+        box.innerHTML = `<div class="card" style="text-align:center; color:var(--muted); font-size:13px;">Folder ini kosong atau tidak ada file yang cocok.</div>`;
+        return;
+      }
+
+      const pinnableExts = ['.pdf', '.docx', '.txt', '.md', '.py', '.csv', '.json', '.log'];
+      const previewExts = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.mp3', '.txt'];
+
+      box.innerHTML = items.map(it => {
+        if (it.is_dir) {
+          return `
+            <div class="item-row clickable" onclick="browseSsd('${activeMountId}', '${escapeJs(it.rel_path)}')">
+              <div class="item-main">
+                <div class="item-icon">📁</div>
+                <div class="item-info">
+                  <div class="item-name">${escapeHtml(it.name)}</div>
+                  <div class="item-meta"><span>Subfolder</span> • <span>${it.modified}</span></div>
+                </div>
+              </div>
+              <div class="item-actions"><span style="font-size:12px; color:#60a5fa; font-weight:700;">Buka →</span></div>
+            </div>
+          `;
+        }
+
+        const dlUrl = `${pcApiBase}/api/ssd/download?mount_id=${encodeURIComponent(activeMountId)}&subpath=${encodeURIComponent(it.rel_path)}&token=${encodeURIComponent(authToken)}`;
+        const prevUrl = dlUrl + '&inline=true';
+        const canPin = pinnableExts.includes(it.ext) && it.size_bytes < 50 * 1024 * 1024;
+        const canPrev = previewExts.includes(it.ext);
+        const badgeCls = it.size_tag === 'File Gede' ? 'badge badge-big' : 'badge';
+
+        return `
+          <div class="item-row">
+            <div class="item-main">
+              <div class="item-icon">${fileIcon(it)}</div>
+              <div class="item-info">
+                <div class="item-name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+                <div class="item-meta">
+                  <span>${it.size_fmt}</span>
+                  <span class="${badgeCls}">${it.size_tag}</span>
+                </div>
+              </div>
+            </div>
+            <div class="item-actions">
+              ${canPin ? `<button onclick="pinSsdToVault('${escapeJs(it.rel_path)}')" class="btn btn-sm" title="Backup ke Cloud 24/7 & baca AI">☁️+AI</button>` : ''}
+              ${canPrev ? `<a href="${prevUrl}" target="_blank" class="btn btn-sm" title="Lihat langsung">👁</a>` : ''}
+              <a href="${dlUrl}" class="btn btn-primary btn-sm">⬇ Ambil</a>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function pinSsdToVault(relPath) {
+      showToast('⏳ Menyimpan ke Cloud Vault 24/7 & mengindeks AI...');
+      try {
+        const res = await apiFetch(`${pcApiBase}/api/ssd/pin-to-vault`, {
+          method: 'POST',
+          body: JSON.stringify({ mount_id: activeMountId, subpath: relPath })
+        });
+        showToast(`✅ ${res.file.name} kini tersimpan 24/7 di Cloud Vault!`);
+        loadVaultFiles();
+      } catch (e) {
+        showToast('⚠️ ' + e.message);
+      }
+    }
+
+    // ==================== UPLOAD (DIRECT SUPABASE SIGNED URL + SSD STREAM) ====================
+
+    function triggerUpload(target) {
+      const canAccessSsd = !sysInfo.is_cloud_server || Boolean(sysInfo.pc_online && pcApiBase);
+      if (target === 'ssd' && !canAccessSsd) {
+        showToast('💤 PC sedang mati! Gunakan "Upload ke Cloud Vault 24/7".');
+        return;
+      }
+      pendingUploadTarget = target;
+      document.getElementById('quickFileInput').value = '';
+      document.getElementById('quickFileInput').click();
+    }
+
+    async function handleQuickUpload(fileList) {
+      if (!fileList || !fileList.length) return;
+      for (const file of fileList) {
+        if (pendingUploadTarget === 'vault') {
+          await smartUploadToVault(file);
+        } else {
+          await uploadMultipartWithProgress(`${pcApiBase}/api/ssd/upload`, {
+            mount_id: activeMountId || (mounts[0] && mounts[0].id),
+            subpath: activeSubpath,
+            file
+          }, `Kirim ${file.name} ke SSD PC`);
+        }
+      }
+      await loadVaultFiles();
+      if (!document.getElementById('sec-ssd').classList.contains('hidden') && sysInfo.pc_online) {
+        browseSsd(activeMountId, activeSubpath);
+      }
+    }
+
+    async function uploadFilesToCurrentSsd(fileList) {
+      if (!fileList || !fileList.length) return;
+      for (const file of fileList) {
+        await uploadMultipartWithProgress(`${pcApiBase}/api/ssd/upload`, {
+          mount_id: activeMountId,
+          subpath: activeSubpath,
+          file
+        }, `Kirim ${file.name}`);
+      }
+      browseSsd(activeMountId, activeSubpath);
+    }
+
+    async function smartUploadToVault(file) {
+      // Cek apakah Supabase Signed Upload tersedia (agar file >4.5 MB lancar di Vercel!)
+      try {
+        const prep = await apiFetch('/api/vault/prepare-upload', {
+          method: 'POST',
+          body: JSON.stringify({ filename: file.name })
+        });
+        if (prep.direct_cloud && prep.signed_url) {
+          await putRawWithProgress(prep.signed_url, file, `Cloud Upload: ${file.name}`);
+          await apiFetch('/api/vault/finalize-upload', {
+            method: 'POST',
+            body: JSON.stringify({
+              file_id: prep.file_id,
+              orig_name: prep.orig_name,
+              storage_path: prep.storage_path,
+              size_bytes: file.size
+            })
+          });
+          showToast(`✅ ${file.name} tersimpan di Cloud Vault 24/7!`);
+          return;
+        }
+      } catch (_) {}
+
+      await uploadMultipartWithProgress('/api/vault/upload', { file }, `Upload ${file.name} ke Vault`);
+    }
+
+    function putRawWithProgress(signedUrl, file, label) {
+      return new Promise((resolve, reject) => {
+        const wrap = document.getElementById('uploadProgWrap');
+        const lbl = document.getElementById('uploadProgLabel');
+        const pctEl = document.getElementById('uploadProgPct');
+        const bar = document.getElementById('uploadProgBar');
+
+        wrap.classList.remove('hidden');
+        lbl.textContent = label;
+        pctEl.textContent = '0%';
+        bar.style.width = '0%';
+
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', signedUrl);
+        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) {
+            const p = Math.round((e.loaded / e.total) * 100);
+            pctEl.textContent = p + '%';
+            bar.style.width = p + '%';
+          }
+        };
+        xhr.onload = () => {
+          setTimeout(() => wrap.classList.add('hidden'), 900);
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error('Cloud upload gagal: ' + xhr.status));
+        };
+        xhr.onerror = () => {
+          wrap.classList.add('hidden');
+          reject(new Error('Jaringan terputus'));
+        };
+        xhr.send(file);
+      });
+    }
+
+    function uploadMultipartWithProgress(url, fields, label) {
+      return new Promise((resolve) => {
+        const wrap = document.getElementById('uploadProgWrap');
+        const lbl = document.getElementById('uploadProgLabel');
+        const pctEl = document.getElementById('uploadProgPct');
+        const bar = document.getElementById('uploadProgBar');
+
+        wrap.classList.remove('hidden');
+        lbl.textContent = label;
+        pctEl.textContent = '0%';
+        bar.style.width = '0%';
+
+        const fd = new FormData();
+        Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        if (authToken) xhr.setRequestHeader('X-PyVault-Token', authToken);
+
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) {
+            const p = Math.round((e.loaded / e.total) * 100);
+            pctEl.textContent = p + '%';
+            bar.style.width = p + '%';
+          }
+        };
+        xhr.onload = () => {
+          setTimeout(() => wrap.classList.add('hidden'), 900);
+          if (xhr.status >= 200 && xhr.status < 300) {
+            showToast('✅ Berhasil dikirim: ' + fields.file.name);
+          } else {
+            showToast('⚠️ Gagal upload (' + xhr.status + ')');
+          }
+          resolve();
+        };
+        xhr.onerror = () => {
+          wrap.classList.add('hidden');
+          showToast('⚠️ Koneksi terputus saat upload.');
+          resolve();
+        };
+        xhr.send(fd);
+      });
+    }
+
+    // ==================== CLOUD VAULT & AI SECOND BRAIN ====================
+
+    function setVaultCat(cat, btnEl) {
+      activeVaultCat = cat;
+      document.querySelectorAll('#vaultCatPills .pill').forEach(b => b.classList.remove('active'));
+      btnEl.classList.add('active');
+      loadVaultFiles();
+    }
+
+    async function loadVaultFiles() {
+      const q = document.getElementById('vaultSearch').value.trim();
+      const data = await apiFetch(`/api/vault/files?category=${encodeURIComponent(activeVaultCat)}&q=${encodeURIComponent(q)}`);
+      const files = data.files || [];
+      const box = document.getElementById('vaultList');
+
+      if (!files.length) {
+        box.innerHTML = `<div class="card" style="text-align:center; color:var(--muted); font-size:13px;">Belum ada dokumen di Vault. Klik <b>+ Upload</b> atau pin file dari <b>SSD C: / H:</b>!</div>`;
+        return;
+      }
+
+      box.innerHTML = files.map(f => {
+        const dlUrl = `/api/vault/download/${encodeURIComponent(f.id)}?token=${encodeURIComponent(authToken)}`;
+        return `
+          <div class="card" style="margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+              <div style="min-width:0;">
+                <div style="font-size:14px; font-weight:700; word-break:break-word;">${escapeHtml(f.name)}</div>
+                <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">
+                  <span class="badge">${escapeHtml(f.category)}</span> • ${f.size_fmt} • ${f.created_at}
+                </div>
+              </div>
+              <a href="${dlUrl}" class="btn btn-primary btn-sm" style="flex-shrink:0;">⬇ Download</a>
+            </div>
+            <div style="margin-top:10px; padding:10px; border-radius:10px; background:var(--bg); border:1px solid var(--border); font-size:12px; color:var(--muted); line-height:1.45;">
+              <b style="color:var(--text);">✨ Ringkasan:</b> ${escapeHtml(f.summary)}
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+              <button onclick="deleteVaultItem('${f.id}')" class="btn btn-danger btn-sm">🗑 Hapus</button>
+              <button onclick="jumpToAiWithDoc('${f.id}', '${escapeJs(f.name)}')" class="btn btn-sm" style="color:#60a5fa; border-color:#1e40af;">🧠 Tanya AI Isi File Ini →</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function deleteVaultItem(id) {
+      await apiFetch('/api/vault/files/' + encodeURIComponent(id), { method: 'DELETE' });
+      showToast('🗑 Dihapus dari Vault.');
+      loadVaultFiles();
+    }
+
+    async function refreshAiDocDropdown() {
+      const data = await apiFetch('/api/vault/files?category=all');
+      const sel = document.getElementById('aiDocSelect');
+      const prev = sel.value;
+      sel.innerHTML = `<option value="all">📚 Semua Dokumen di Vault (${data.files.length} file)</option>` +
+        data.files.map(f => `<option value="${f.id}">📄 ${escapeHtml(f.name)}</option>`).join('');
+      if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    }
+
+    async function jumpToAiWithDoc(docId, docName) {
+      switchTab('ai');
+      await refreshAiDocDropdown();
+      document.getElementById('aiDocSelect').value = docId;
+      askPreset('Rangkumin isi penting dari ' + docName);
+    }
+
+    function askPreset(text) {
+      document.getElementById('aiQuestionInput').value = text;
+      sendAiQuestion();
+    }
+
+    async function sendAiQuestion() {
+      const inp = document.getElementById('aiQuestionInput');
+      const q = inp.value.trim();
+      if (!q) return;
+
+      const docId = document.getElementById('aiDocSelect').value;
+      const box = document.getElementById('chatBox');
+      box.innerHTML += `<div class="bubble bubble-user">${escapeHtml(q)}</div>`;
+      inp.value = '';
+      box.scrollTop = box.scrollHeight;
+
+      const btn = document.getElementById('btnSendAi');
+      btn.disabled = true;
+      btn.textContent = '...';
+
+      try {
+        const res = await apiFetch('/api/ai/ask', {
+          method: 'POST',
+          body: JSON.stringify({ question: q, doc_id: docId })
+        });
+        const formatted = escapeHtml(res.answer).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+        box.innerHTML += `<div class="bubble bubble-ai">${formatted}</div>`;
+      } catch (e) {
+        box.innerHTML += `<div class="bubble bubble-ai" style="color:var(--danger);">⚠️ ${escapeHtml(e.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Tanya';
+        box.scrollTop = box.scrollHeight;
+      }
+    }
+
+    // ==================== CLIPBOARD 24/7 ====================
+
+    async function loadClipboard() {
+      const data = await apiFetch('/api/clipboard');
+      const box = document.getElementById('clipList');
+      const items = data.items || [];
+      if (!items.length) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--muted);">Belum ada teks tersimpan.</div>`;
+        return;
+      }
+      box.innerHTML = items.map(c => {
+        const isUrl = /^https?:\/\//i.test(c.text);
+        return `
+          <div class="item-row" style="padding:10px 12px;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:13px; word-break:break-all;">
+                ${isUrl ? `<a href="${escapeHtml(c.text)}" target="_blank" style="color:#60a5fa;">${escapeHtml(c.text)}</a>` : escapeHtml(c.text)}
+              </div>
+              <div style="font-size:11px; color:var(--muted); margin-top:3px;">${escapeHtml(c.source)} • ${c.created_at}</div>
+            </div>
+            <div class="item-actions">
+              <button onclick="copyText('${escapeJs(c.text)}')" class="btn btn-sm">Copy</button>
+              <button onclick="delClip('${c.id}')" class="btn btn-danger btn-sm">✕</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function sendClip() {
+      const inp = document.getElementById('clipInput');
+      const val = inp.value.trim();
+      if (!val) return;
+      const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+      await apiFetch('/api/clipboard', {
+        method: 'POST',
+        body: JSON.stringify({ text: val, source: isMobile ? 'Dari HP' : 'Dari PC' })
+      });
+      inp.value = '';
+      showToast('📋 Tersimpan ke Papan Klip Bersama!');
+      loadClipboard();
+    }
+
+    async function delClip(id) {
+      await apiFetch('/api/clipboard/' + id, { method: 'DELETE' });
+      loadClipboard();
+    }
+
+    function copyText(txt) {
+      navigator.clipboard.writeText(txt).then(() => showToast('✅ Disalin ke clipboard!'));
+    }
+
+    // ==================== QR & SETTINGS ====================
+
+    async function openQrModal() {
+      sysInfo = await apiFetch('/api/system/info');
+      switchQrMode('local');
+      toggleModal('qrModal', true);
+    }
+
+    function switchQrMode(mode) {
+      const bWifi = document.getElementById('btnQrWifi');
+      const bTun = document.getElementById('btnQrTunnel');
+      bWifi.classList.toggle('btn-primary', mode === 'local');
+      bTun.classList.toggle('btn-primary', mode === 'tunnel');
+
+      if (mode === 'tunnel' && !sysInfo.pc_tunnel_url) {
+        document.getElementById('qrUrlText').textContent = '⏳ Sedang menyiapkan link Tunnel Cloudflare... (Tunggu ~10 detik lalu klik lagi)';
+        return;
+      }
+      document.getElementById('qrImage').src = `/api/system/qr?target=${mode}&t=${Date.now()}`;
+      document.getElementById('qrUrlText').textContent = mode === 'tunnel' ? sysInfo.pc_tunnel_url : sysInfo.mobile_url;
+    }
+
+    function openSettingsModal() {
+      const isCloud = sysInfo.is_cloud_server;
+      const canAccessSsd = !isCloud || Boolean(sysInfo.pc_online && pcApiBase);
+      document.getElementById('cloudNoticeInSettings').classList.toggle('hidden', !isCloud);
+      document.getElementById('localSettingsForm').classList.toggle('hidden', isCloud);
+      document.getElementById('pcMountSettingsBlock').classList.toggle('hidden', !canAccessSsd);
+      renderSettingsMounts();
+      toggleModal('settingsModal', true);
+    }
+
+    function renderSettingsMounts() {
+      const box = document.getElementById('settingsMountList');
+      box.innerHTML = mounts.map(m => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:var(--bg); border:1px solid var(--border); border-radius:8px; font-size:12px;">
+          <div style="min-width:0;">
+            <b>${escapeHtml(m.label)}</b>
+            <div style="font-family:monospace; color:var(--muted); font-size:11px;">${escapeHtml(m.path)}</div>
+          </div>
+          <button onclick="removeMount('${m.id}')" class="btn btn-danger btn-sm">Hapus</button>
+        </div>
+      `).join('');
+    }
+
+    async function createNewMount() {
+      const label = document.getElementById('newMountLabel').value.trim();
+      const path = document.getElementById('newMountPath').value.trim();
+      if (!label || !path) {
+        showToast('⚠️ Isi nama tombol dan path folder SSD-nya!');
+        return;
+      }
+      try {
+        await apiFetch(`${pcApiBase}/api/mounts`, {
+          method: 'POST',
+          body: JSON.stringify({ label, path })
+        });
+        document.getElementById('newMountLabel').value = '';
+        document.getElementById('newMountPath').value = '';
+        showToast('✅ Pintasan folder SSD berhasil ditambahkan!');
+        await loadMounts();
+      } catch (e) {
+        showToast('⚠️ ' + e.message);
+      }
+    }
+
+    async function removeMount(id) {
+      try {
+        await apiFetch(`${pcApiBase}/api/mounts/` + encodeURIComponent(id), { method: 'DELETE' });
+        showToast('🗑 Pintasan dihapus.');
+        await loadMounts();
+      } catch (e) {
+        showToast('⚠️ ' + e.message);
+      }
+    }
+
+    async function saveSettings() {
+      const pinVal = document.getElementById('setPin').value.trim();
+      const gemVal = document.getElementById('setGeminiKey').value.trim();
+      const sbUrl = document.getElementById('setSupabaseUrl').value.trim();
+      const sbKey = document.getElementById('setSupabaseKey').value.trim();
+      const hideSys = document.getElementById('setHideSys').checked;
+
+      const payload = { hide_system_folders: hideSys };
+      if (pinVal) payload.pin = pinVal;
+      if (gemVal) payload.gemini_api_key = gemVal;
+      if (sbUrl) payload.supabase_url = sbUrl;
+      if (sbKey) payload.supabase_key = sbKey;
+
+      try {
+        const res = await apiFetch('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        if (pinVal && res.new_token) {
+          authToken = res.new_token;
+          localStorage.setItem('pyvault_token', authToken);
+        }
+        ['setPin', 'setGeminiKey', 'setSupabaseUrl', 'setSupabaseKey'].forEach(id => {
+          document.getElementById(id).value = '';
+        });
+        toggleModal('settingsModal', false);
+        showToast('✅ Pengaturan Hybrid tersimpan!');
+        initApp();
+      } catch (e) {
+        showToast('⚠️ ' + e.message);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
+    function escapeJs(str) {
+      return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    initApp();
+  </script>
+</body>
+</html>

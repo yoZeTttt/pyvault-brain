@@ -1,0 +1,518 @@
+"""
+app/vault_brain.py
+---------------------------------------------------------
+Modul Hybrid untuk Vault 24/7, Clipboard Sync, & AI Second Brain:
+- Otomatis menggunakan SUPABASE CLOUD 24/7 jika SUPABASE_URL & SUPABASE_KEY sudah diisi
+  (sehingga tetap aktif 100% di HP pakai kuota meskipun PC Rumah MATI!).
+- Otomatis fallback ke penyimpanan lokal JSON/Disk jika Supabase belum diisi.
+"""
+
+import json
+import re
+import shutil
+import tempfile
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+from fastapi import HTTPException, UploadFile
+
+from app.config import DATA_DIR, VAULT_FILES_DIR, has_supabase_configured, load_config
+from app.ssd_explorer import format_size
+from app.supabase_cloud import (
+    sb_create_signed_download,
+    sb_create_signed_upload,
+    sb_delete_clipboard,
+    sb_delete_file_record,
+    sb_download_bytes,
+    sb_fetch_files,
+    sb_get_single_file,
+    sb_insert_clipboard,
+    sb_insert_file_record,
+    sb_list_clipboard,
+    sb_upload_file_bytes,
+)
+
+DB_PATH = DATA_DIR / "vault_db.json"
+
+TEXT_EXTENSIONS = {
+    ".txt", ".md", ".py", ".csv", ".json", ".log", ".ini", ".yaml", ".yml", ".html", ".js", ".css"
+}
+
+
+def _load_db() -> Dict[str, Any]:
+    if not DB_PATH.exists():
+        initial = {
+            "clipboard": [
+                {
+                    "id": "welcome-clip",
+                    "text": "Selamat datang di PyVault Brain! Paste link atau teks di sini untuk pindah cepat PC ↔ HP.",
+                    "source": "Sistem PyVault",
+                    "created_at": datetime.now().strftime("%d %b %H:%M"),
+                }
+            ],
+            "files": [],
+        }
+        _save_db(initial)
+        return initial
+
+    try:
+        with open(DB_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"clipboard": [], "files": []}
+
+
+def _save_db(data: Dict[str, Any]) -> None:
+    with open(DB_PATH, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+# ==================== CLIPBOARD SYNC (CLOUD / LOKAL) ====================
+
+async def list_clipboard() -> List[Dict[str, Any]]:
+    if has_supabase_configured():
+        try:
+            return await sb_list_clipboard()
+        except Exception:
+            pass
+    return _load_db().get("clipboard", [])
+
+
+async def add_clipboard_item(text: str, source: str = "Perangkat") -> Dict[str, Any]:
+    clean = text.strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Teks clipboard tidak boleh kosong.")
+
+    item = {
+        "id": uuid.uuid4().hex[:10],
+        "text": clean,
+        "source": source,
+        "created_at": datetime.now().strftime("%d %b %H:%M"),
+    }
+
+    if has_supabase_configured():
+        await sb_insert_clipboard(item)
+        return item
+
+    db = _load_db()
+    db.setdefault("clipboard", []).insert(0, item)
+    db["clipboard"] = db["clipboard"][:50]
+    _save_db(db)
+    return item
+
+
+async def delete_clipboard_item(clip_id: str) -> None:
+    if has_supabase_configured():
+        await sb_delete_clipboard(clip_id)
+        return
+
+    db = _load_db()
+    db["clipboard"] = [c for c in db.get("clipboard", []) if c["id"] != clip_id]
+    _save_db(db)
+
+
+# ==================== EKSTRAKSI TEKS & KATEGORI OTOMATIS ====================
+
+def detect_category(filename: str, extracted_text: str) -> str:
+    ext = Path(filename).suffix.lower()
+    combined = (filename + " " + extracted_text[:1500]).lower()
+
+    finance_words = ["rupiah", "rp ", "rp.", "invoice", "struk", "tagihan", "pengeluaran", "gaji", "transfer", "total"]
+    if any(w in combined for w in finance_words) or ext in {".xlsx", ".xls", ".csv"}:
+        return "Keuangan"
+    if ext in {".apk", ".zip", ".rar", ".7z", ".exe", ".msi"}:
+        return "Aplikasi"
+    if ext in {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mkv", ".mp3"}:
+        return "Media"
+    if ext in {".py", ".js", ".html", ".css", ".json"}:
+        return "Koding"
+    return "Dokumen"
+
+
+def extract_text_from_file(file_path: Path, max_chars: int = 60000) -> str:
+    ext = file_path.suffix.lower()
+    try:
+        if ext == ".pdf":
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(file_path))
+            pages_text = []
+            total_len = 0
+            for idx, page in enumerate(reader.pages, start=1):
+                txt = (page.extract_text() or "").strip()
+                if txt:
+                    chunk = f"[Hal. {idx}] {txt}"
+                    pages_text.append(chunk)
+                    total_len += len(chunk)
+                    if total_len >= max_chars:
+                        break
+            return "\n\n".join(pages_text)[:max_chars]
+
+        elif ext == ".docx":
+            from docx import Document
+
+            doc = Document(str(file_path))
+            paras = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+            return "\n".join(paras)[:max_chars]
+
+        elif ext in TEXT_EXTENSIONS:
+            return file_path.read_text(encoding="utf-8", errors="ignore")[:max_chars]
+
+    except Exception as exc:
+        return f"(Catatan ekstraksi: {exc})"
+    return ""
+
+
+def build_extractive_summary(filename: str, text: str) -> str:
+    if not text.strip():
+        ext = Path(filename).suffix.upper() or "FILE"
+        return f"File {ext} tersimpan aman di Cloud Vault & siap di-download kapan saja dari HP."
+
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    preview = cleaned[:240]
+    if len(cleaned) > 240:
+        preview += "..."
+    return preview
+
+
+async def maybe_generate_gemini_summary(filename: str, text: str) -> Optional[str]:
+    cfg = load_config()
+    api_key = (cfg.get("gemini_api_key") or "").strip()
+    model = cfg.get("gemini_model", "gemini-2.5-flash")
+    if not api_key or not text.strip():
+        return None
+
+    prompt = (
+        f"Ringkas isi dokumen bernama '{filename}' berikut dalam Bahasa Indonesia "
+        f"maksimal 2 kalimat padat dan jelas:\n\n{text[:12000]}"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+            if resp.status_code == 200:
+                data = resp.json()
+                return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception:
+        return None
+    return None
+
+
+# ==================== MANAJEMEN FILE VAULT (CLOUD 24/7 + LOKAL) ====================
+
+async def list_vault_files(category: str = "all", query: str = "") -> List[Dict[str, Any]]:
+    q = query.strip().lower()
+
+    if has_supabase_configured():
+        files = await sb_fetch_files(include_text=bool(q))
+    else:
+        files = _load_db().get("files", [])
+
+    result = []
+    for f in files:
+        if category and category != "all" and f.get("category") != category:
+            continue
+        if q:
+            haystack = f"{f.get('name', '')} {f.get('summary', '')} {f.get('extracted_text', '')}".lower()
+            if q not in haystack:
+                continue
+        item_copy = {k: v for k, v in f.items() if k != "extracted_text"}
+        result.append(item_copy)
+
+    return result
+
+
+async def prepare_direct_cloud_upload(filename: str) -> Dict[str, Any]:
+    """
+    Membuat Signed Upload URL ke Supabase Storage agar HP bisa upload file besar
+    (>4.5 MB) langsung ke Cloud meskipun lewat Vercel Serverless!
+    """
+    if not has_supabase_configured():
+        return {"direct_cloud": False}
+
+    file_id = uuid.uuid4().hex[:12]
+    safe_name = Path(filename or "dokumen_cloud.bin").name
+    storage_path = f"{file_id}_{safe_name}"
+    signed = await sb_create_signed_upload(storage_path)
+    return {
+        "direct_cloud": True,
+        "file_id": file_id,
+        "orig_name": safe_name,
+        "storage_path": storage_path,
+        "signed_url": signed["signed_url"],
+    }
+
+
+async def finalize_direct_cloud_upload(file_id: str, orig_name: str, storage_path: str, size_bytes: int) -> Dict[str, Any]:
+    """Setelah file mendarat di Supabase Storage, ekstrak teksnya (jika PDF/Word/TXT) & simpan ke DB."""
+    ext = Path(orig_name).suffix.lower()
+    extracted = ""
+
+    # Hanya unduh sementara untuk ekstraksi teks apabila ukuran wajar (< 20 MB) dan tipe dokumen
+    if ext in ({".pdf", ".docx"} | TEXT_EXTENSIONS) and size_bytes < 20 * 1024 * 1024:
+        try:
+            raw_bytes = await sb_download_bytes(storage_path)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                tmp.write(raw_bytes)
+                tmp_path = Path(tmp.name)
+            extracted = extract_text_from_file(tmp_path)
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        except Exception:
+            extracted = ""
+
+    category = detect_category(orig_name, extracted)
+    ai_summary = await maybe_generate_gemini_summary(orig_name, extracted)
+    summary = ai_summary or build_extractive_summary(orig_name, extracted)
+
+    record = {
+        "id": file_id,
+        "name": orig_name,
+        "stored_name": storage_path,
+        "category": category,
+        "size_bytes": size_bytes,
+        "size_fmt": format_size(size_bytes),
+        "created_at": datetime.now().strftime("%d %b %Y, %H:%M"),
+        "summary": summary,
+        "extracted_text": extracted,
+    }
+    await sb_insert_file_record(record)
+    return {k: v for k, v in record.items() if k != "extracted_text"}
+
+
+async def add_file_to_vault_from_upload(upload: UploadFile) -> Dict[str, Any]:
+    file_id = uuid.uuid4().hex[:12]
+    orig_name = Path(upload.filename or "dokumen_vault.bin").name
+    stored_name = f"{file_id}_{orig_name}"
+    dest_path = VAULT_FILES_DIR / stored_name
+
+    with open(dest_path, "wb") as buffer:
+        shutil.copyfileobj(upload.file, buffer, length=1024 * 1024)
+
+    return await _register_vault_file(file_id, orig_name, stored_name, dest_path)
+
+
+async def pin_ssd_file_to_vault(source_path: Path) -> Dict[str, Any]:
+    """Menyalin file pilihan dari SSD (C: / H:) langsung ke Cloud Vault 24/7 & AI Second Brain."""
+    if not source_path.exists() or not source_path.is_file():
+        raise HTTPException(status_code=404, detail="File sumber di SSD tidak ditemukan.")
+
+    file_id = uuid.uuid4().hex[:12]
+    orig_name = source_path.name
+    stored_name = f"{file_id}_{orig_name}"
+    dest_path = VAULT_FILES_DIR / stored_name
+
+    shutil.copy2(source_path, dest_path)
+    return await _register_vault_file(file_id, orig_name, stored_name, dest_path)
+
+
+async def _register_vault_file(file_id: str, orig_name: str, stored_name: str, dest_path: Path) -> Dict[str, Any]:
+    extracted = extract_text_from_file(dest_path)
+    category = detect_category(orig_name, extracted)
+    ai_summary = await maybe_generate_gemini_summary(orig_name, extracted)
+    summary = ai_summary or build_extractive_summary(orig_name, extracted)
+    size_b = dest_path.stat().st_size
+
+    record = {
+        "id": file_id,
+        "name": orig_name,
+        "stored_name": stored_name,
+        "category": category,
+        "size_bytes": size_b,
+        "size_fmt": format_size(size_b),
+        "created_at": datetime.now().strftime("%d %b %Y, %H:%M"),
+        "summary": summary,
+        "extracted_text": extracted,
+    }
+
+    if has_supabase_configured():
+        await sb_upload_file_bytes(stored_name, dest_path.read_bytes())
+        await sb_insert_file_record(record)
+    else:
+        db = _load_db()
+        db.setdefault("files", []).insert(0, record)
+        _save_db(db)
+
+    out = {k: v for k, v in record.items() if k != "extracted_text"}
+    out["has_text"] = bool(extracted.strip())
+    return out
+
+
+async def resolve_vault_download(file_id: str) -> Dict[str, Any]:
+    """Jika memakai Supabase Cloud, kembalikan Signed URL cepat; jika lokal, kembalikan path file."""
+    if has_supabase_configured():
+        row = await sb_get_single_file(file_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="File tidak ditemukan di Cloud Vault.")
+        signed_url = await sb_create_signed_download(row["storage_path"], row["name"])
+        return {"is_cloud_redirect": True, "url": signed_url}
+
+    db = _load_db()
+    for f in db.get("files", []):
+        if f["id"] == file_id:
+            p = VAULT_FILES_DIR / f["stored_name"]
+            if not p.exists():
+                raise HTTPException(status_code=404, detail="File fisik tidak ditemukan di Vault lokal.")
+            return {"is_cloud_redirect": False, "path": p, "name": f["name"]}
+    raise HTTPException(status_code=404, detail="ID file Vault tidak ditemukan.")
+
+
+async def delete_vault_file(file_id: str) -> None:
+    if has_supabase_configured():
+        await sb_delete_file_record(file_id)
+        return
+
+    db = _load_db()
+    remaining = []
+    for f in db.get("files", []):
+        if f["id"] == file_id:
+            p = VAULT_FILES_DIR / f["stored_name"]
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        else:
+            remaining.append(f)
+    db["files"] = remaining
+    _save_db(db)
+
+
+# ==================== AI SECOND BRAIN (CHAT DOKUMEN) ====================
+
+def _offline_smart_answer(question: str, docs: List[Dict[str, Any]]) -> str:
+    if not docs:
+        return (
+            "Belum ada dokumen di Vault. Coba upload PDF/Word/TXT ke tab **Vault** "
+            "atau klik tombol **✨ AI** pada file di **SSD C: / H:** terlebih dahulu!"
+        )
+
+    text_docs = [d for d in docs if d.get("extracted_text", "").strip()]
+    if not text_docs:
+        names = ", ".join(d["name"] for d in docs[:5])
+        return (
+            f"Ada file di Vault ({names}), namun berupa file non-teks (seperti gambar/ZIP/APK). "
+            "Masukkan file PDF, Word (.docx), atau TXT agar isinya bisa dibaca."
+        )
+
+    stopwords = {
+        "apa", "yang", "dari", "di", "ke", "ini", "itu", "dan", "atau", "berapa",
+        "tolong", "dong", "cari", "cariin", "rangkum", "rangkumin", "jelaskan", "isi", "file", "ada"
+    }
+    keywords = [
+        w for w in re.findall(r"[a-zA-Z0-9_]+", question.lower())
+        if len(w) >= 3 and w not in stopwords
+    ]
+
+    q_low = question.lower()
+    if any(k in q_low for k in ["rangkum", "ringkas", "poin", "kesimpulan", "jelaskan"]) and not keywords:
+        lines = ["Berikut ringkasan otomatis dari dokumen yang dipilih:\n"]
+        for d in text_docs[:4]:
+            lines.append(f"• **{d['name']}**: {d.get('summary', '')}")
+        lines.append("\n*(Tips: Isi Gemini API Key gratis di menu ⚙️ Pengaturan untuk analisis AI percakapan penuh!)*")
+        return "\n".join(lines)
+
+    scored_snippets = []
+    for d in text_docs:
+        raw_text = d.get("extracted_text", "")
+        chunks = re.split(r"(?<=[.!?])\s+|\n+", raw_text)
+        for ch in chunks:
+            ch_clean = ch.strip()
+            if len(ch_clean) < 15:
+                continue
+            ch_low = ch_clean.lower()
+            score = sum(2 if kw in ch_low else 0 for kw in keywords)
+            if kw_in_name := sum(1 for kw in keywords if kw in d["name"].lower()):
+                score += kw_in_name
+            if score > 0:
+                scored_snippets.append((score, d["name"], ch_clean[:280]))
+
+    scored_snippets.sort(key=lambda x: x[0], reverse=True)
+
+    if not scored_snippets:
+        lines = ["Saya belum menemukan kata kunci persis tersebut, namun berikut ringkasan dokumen yang tersedia:\n"]
+        for d in text_docs[:3]:
+            lines.append(f"• **{d['name']}**: {d.get('summary', '')}")
+        return "\n".join(lines)
+
+    top = scored_snippets[:4]
+    answer_lines = ["Ditemukan informasi relevan di dokumen kamu:\n"]
+    for _, doc_name, snippet in top:
+        answer_lines.append(f"📄 **{doc_name}**:\n\"{snippet}\"\n")
+    answer_lines.append("*(Mode Pencarian Lokal Python aktif — tambahkan Gemini API Key di ⚙️ Pengaturan bila ingin jawaban AI generatif)*")
+    return "\n".join(answer_lines)
+
+
+async def ask_ai_brain(question: str, doc_id: str = "all") -> Dict[str, Any]:
+    q = question.strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Pertanyaan tidak boleh kosong.")
+
+    if has_supabase_configured():
+        all_files = await sb_fetch_files(include_text=True)
+    else:
+        all_files = _load_db().get("files", [])
+
+    target_docs = all_files if doc_id == "all" else [f for f in all_files if f["id"] == doc_id]
+
+    cfg = load_config()
+    api_key = (cfg.get("gemini_api_key") or "").strip()
+    model = cfg.get("gemini_model", "gemini-2.5-flash")
+
+    if not api_key:
+        return {
+            "mode": "python_local",
+            "answer": _offline_smart_answer(q, target_docs),
+        }
+
+    context_blocks = []
+    total_chars = 0
+    for d in target_docs:
+        txt = (d.get("extracted_text") or "").strip()
+        if not txt:
+            context_blocks.append(f"=== DOKUMEN: {d['name']} (Kategori: {d['category']}, Ukuran: {d['size_fmt']}) ===\n[File non-teks]")
+            continue
+        excerpt = txt[:15000]
+        context_blocks.append(f"=== DOKUMEN: {d['name']} ===\n{excerpt}")
+        total_chars += len(excerpt)
+        if total_chars > 45000:
+            break
+
+    context_str = "\n\n".join(context_blocks) if context_blocks else "(Belum ada dokumen di Vault)"
+    system_prompt = (
+        "Kamu adalah PyVault AI Second Brain, asisten dokumen pribadi yang ramah dan akurat. "
+        "Jawablah pertanyaan pengguna dalam Bahasa Indonesia yang ringkas dan jelas berdasarkan "
+        "KONTEKS DOKUMEN berikut. Sebutkan nama dokumen (dan nomor halaman jika tertulis [Hal. X]) "
+        "sebagai sumber jawabanmu.\n\n"
+        f"KONTEKS DOKUMEN:\n{context_str}\n\n"
+        f"PERTANYAAN PENGGUNA: {q}"
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            resp = await client.post(url, json={"contents": [{"parts": [{"text": system_prompt}]}]})
+            if resp.status_code != 200:
+                err_detail = resp.text[:200]
+                return {
+                    "mode": "python_local_fallback",
+                    "answer": f"⚠️ Gemini API mengembalikan status {resp.status_code} ({err_detail}).\n\n"
+                              + _offline_smart_answer(q, target_docs),
+                }
+            data = resp.json()
+            ai_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            return {
+                "mode": "gemini_ai",
+                "answer": ai_text,
+            }
+    except Exception as exc:
+        return {
+            "mode": "python_local_fallback",
+            "answer": f"⚠️ Gagal menghubungi Gemini API ({exc}). Beralih ke pencarian lokal:\n\n"
+                      + _offline_smart_answer(q, target_docs),
+        }
