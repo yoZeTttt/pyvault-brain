@@ -133,8 +133,22 @@ def detect_category(filename: str, extracted_text: str) -> str:
     return "Dokumen"
 
 
-def extract_text_from_file(file_path: Path, max_chars: int = 60000) -> str:
+def _make_safe_storage_key(file_id: str, filename: str) -> str:
+    """
+    Membuat key penyimpanan yang 100% aman untuk Supabase Storage (hanya huruf,
+    angka, titik, garis bawah, dan strip) agar nama file yang mengandung karakter
+    khusus seperti [ ], #, %, &, spasi, atau emoji TIDAK pernah gagal (InvalidKey)!
+    Nama asli file tetap disimpan utuh di kolom 'name' database.
+    """
+    p = Path(filename or "file.bin")
+    clean_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", p.stem).strip("_")[:60] or "file"
+    clean_ext = re.sub(r"[^a-zA-Z0-9.]+", "", p.suffix.lower())[:12]
+    return f"{file_id}_{clean_stem}{clean_ext}"
+
+
+def extract_text_from_file(file_path: Path, max_chars: int = 80000) -> str:
     ext = file_path.suffix.lower()
+    raw_out = ""
     try:
         if ext == ".pdf":
             from pypdf import PdfReader
@@ -150,21 +164,23 @@ def extract_text_from_file(file_path: Path, max_chars: int = 60000) -> str:
                     total_len += len(chunk)
                     if total_len >= max_chars:
                         break
-            return "\n\n".join(pages_text)[:max_chars]
+            raw_out = "\n\n".join(pages_text)[:max_chars]
 
         elif ext == ".docx":
             from docx import Document
 
             doc = Document(str(file_path))
             paras = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-            return "\n".join(paras)[:max_chars]
+            raw_out = "\n".join(paras)[:max_chars]
 
         elif ext in TEXT_EXTENSIONS:
-            return file_path.read_text(encoding="utf-8", errors="ignore")[:max_chars]
+            raw_out = file_path.read_text(encoding="utf-8", errors="ignore")[:max_chars]
 
     except Exception as exc:
-        return f"(Catatan ekstraksi: {exc})"
-    return ""
+        raw_out = f"(Catatan ekstraksi: {exc})"
+
+    # Hapus karakter null-byte (\x00) dari font PDF agar tidak pernah ditolak PostgreSQL!
+    return raw_out.replace("\x00", "")
 
 
 def build_extractive_summary(filename: str, text: str) -> str:
@@ -257,9 +273,10 @@ async def maybe_generate_gemini_summary(filename: str, text: str) -> Optional[st
 
     prompt = (
         f"Ringkas isi dokumen bernama '{filename}' berikut dalam Bahasa Indonesia "
-        f"maksimal 2 kalimat padat dan jelas:\n\n{text[:12000]}"
+        f"maksimal 2 kalimat padat dan jelas:\n\n{text[:10000]}"
     )
-    reply, _ = await _call_gemini_with_fallback(api_key, prompt, timeout_sec=15.0)
+    # Timeout singkat (4.5 detik) saat upload banyak file agar antrean upload ngebut & tidak timeout di Vercel
+    reply, _ = await _call_gemini_with_fallback(api_key, prompt, timeout_sec=4.5)
     return reply
 
 
@@ -289,20 +306,20 @@ async def list_vault_files(category: str = "all", query: str = "") -> List[Dict[
 
 async def prepare_direct_cloud_upload(filename: str) -> Dict[str, Any]:
     """
-    Membuat Signed Upload URL ke Supabase Storage agar HP bisa upload file besar
-    (>4.5 MB) langsung ke Cloud meskipun lewat Vercel Serverless!
+    Membuat Signed Upload URL ke Supabase Storage dengan key ASCII aman agar
+    semua nama file (termasuk spasi, kurung siku, #, %) berhasil 100%!
     """
     if not has_supabase_configured():
         return {"direct_cloud": False}
 
     file_id = uuid.uuid4().hex[:12]
-    safe_name = Path(filename or "dokumen_cloud.bin").name
-    storage_path = f"{file_id}_{safe_name}"
+    orig_name = Path(filename or "dokumen_cloud.bin").name
+    storage_path = _make_safe_storage_key(file_id, orig_name)
     signed = await sb_create_signed_upload(storage_path)
     return {
         "direct_cloud": True,
         "file_id": file_id,
-        "orig_name": safe_name,
+        "orig_name": orig_name,
         "storage_path": storage_path,
         "signed_url": signed["signed_url"],
     }
@@ -313,8 +330,8 @@ async def finalize_direct_cloud_upload(file_id: str, orig_name: str, storage_pat
     ext = Path(orig_name).suffix.lower()
     extracted = ""
 
-    # Hanya unduh sementara untuk ekstraksi teks apabila ukuran wajar (< 20 MB) dan tipe dokumen
-    if ext in ({".pdf", ".docx"} | TEXT_EXTENSIONS) and size_bytes < 20 * 1024 * 1024:
+    # Hanya unduh sementara untuk ekstraksi teks apabila ukuran wajar (< 25 MB) dan tipe dokumen
+    if ext in ({".pdf", ".docx"} | TEXT_EXTENSIONS) and size_bytes < 25 * 1024 * 1024:
         try:
             raw_bytes = await sb_download_bytes(storage_path)
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
@@ -330,7 +347,7 @@ async def finalize_direct_cloud_upload(file_id: str, orig_name: str, storage_pat
 
     category = detect_category(orig_name, extracted)
     ai_summary = await maybe_generate_gemini_summary(orig_name, extracted)
-    summary = ai_summary or build_extractive_summary(orig_name, extracted)
+    summary = (ai_summary or build_extractive_summary(orig_name, extracted)).replace("\x00", "")
 
     record = {
         "id": file_id,
@@ -350,7 +367,7 @@ async def finalize_direct_cloud_upload(file_id: str, orig_name: str, storage_pat
 async def add_file_to_vault_from_upload(upload: UploadFile) -> Dict[str, Any]:
     file_id = uuid.uuid4().hex[:12]
     orig_name = Path(upload.filename or "dokumen_vault.bin").name
-    stored_name = f"{file_id}_{orig_name}"
+    stored_name = _make_safe_storage_key(file_id, orig_name)
     dest_path = VAULT_FILES_DIR / stored_name
 
     with open(dest_path, "wb") as buffer:
@@ -366,7 +383,7 @@ async def pin_ssd_file_to_vault(source_path: Path) -> Dict[str, Any]:
 
     file_id = uuid.uuid4().hex[:12]
     orig_name = source_path.name
-    stored_name = f"{file_id}_{orig_name}"
+    stored_name = _make_safe_storage_key(file_id, orig_name)
     dest_path = VAULT_FILES_DIR / stored_name
 
     shutil.copy2(source_path, dest_path)
@@ -531,20 +548,32 @@ async def ask_ai_brain(question: str, doc_id: str = "all") -> Dict[str, Any]:
             "answer": _offline_smart_answer(q, target_docs),
         }
 
+    # Bagikan kapasitas konteks besar (hingga 280.000 karakter) secara merata ke SELURUH
+    # dokumen di Vault agar walaupun ada puluhan file sekaligus, semuanya tetap terbaca AI!
+    max_total_budget = 280000
+    num_docs = max(len(target_docs), 1)
+    per_doc_budget = max(4000, min(50000, max_total_budget // num_docs))
+
+    inventory_lines = [f"TOTAL FILE DI CLOUD VAULT YANG DIPILIH: {len(target_docs)} file"]
     context_blocks = []
-    total_chars = 0
-    for d in target_docs:
+    for idx, d in enumerate(target_docs, start=1):
+        inventory_lines.append(
+            f"{idx}. {d['name']} (Kategori: {d['category']}, Ukuran: {d['size_fmt']}, Ringkasan: {d.get('summary', '')})"
+        )
         txt = (d.get("extracted_text") or "").strip()
         if not txt:
-            context_blocks.append(f"=== DOKUMEN: {d['name']} (Kategori: {d['category']}, Ukuran: {d['size_fmt']}) ===\n[File non-teks]")
+            context_blocks.append(
+                f"=== DOKUMEN #{idx}: {d['name']} (Kategori: {d['category']}, Ukuran: {d['size_fmt']}) ===\n"
+                f"[File non-teks / gambar / arsip — Ringkasan: {d.get('summary', '')}]"
+            )
             continue
-        excerpt = txt[:15000]
-        context_blocks.append(f"=== DOKUMEN: {d['name']} ===\n{excerpt}")
-        total_chars += len(excerpt)
-        if total_chars > 45000:
-            break
+        excerpt = txt[:per_doc_budget]
+        context_blocks.append(f"=== DOKUMEN #{idx}: {d['name']} ===\n{excerpt}")
 
-    context_str = "\n\n".join(context_blocks) if context_blocks else "(Saat ini belum ada dokumen yang diunggah ke Cloud Vault)"
+    if target_docs:
+        context_str = "\n".join(inventory_lines) + "\n\n" + "\n\n".join(context_blocks)
+    else:
+        context_str = "(Saat ini belum ada dokumen yang diunggah ke Cloud Vault)"
     system_prompt = (
         "Kamu adalah PyVault AI Second Brain, asisten dokumen pribadi yang ramah dan pintar. "
         "Jawablah pertanyaan pengguna dalam Bahasa Indonesia yang ringkas dan jelas. "

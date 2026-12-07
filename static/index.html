@@ -316,20 +316,22 @@
       <div id="homeSsdCards" class="grid-2" style="margin-bottom:14px;"></div>
 
       <!-- Quick Upload Dropzone -->
-      <div class="card">
-        <div style="font-size:14px; font-weight:700; margin-bottom:4px;">🚀 Kirim File Tanpa Kabel USB</div>
+      <div id="homeDropCard" class="card" ondragover="event.preventDefault(); this.style.borderColor='var(--primary)'" ondragleave="this.style.borderColor='var(--border)'" ondrop="handleDropEvent(event, 'vault')">
+        <div style="font-size:14px; font-weight:700; margin-bottom:4px;">🚀 Kirim Banyak File Sekaligus (Tanpa Batas Jumlah!)</div>
         <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">
-          Upload ke <b>Cloud Vault 24/7</b> (tetap bisa di-download walau PC mati) atau kirim langsung ke <b>SSD PC</b>.
+          Bisa blok banyak file sekaligus (atau <i>drag & drop</i> ke kotak ini) untuk disimpan ke <b>Cloud Vault 24/7</b> maupun <b>SSD PC</b>.
         </p>
         <input type="file" id="quickFileInput" class="hidden" multiple onchange="handleQuickUpload(this.files)" />
+        <input type="file" id="quickFolderInput" class="hidden" webkitdirectory multiple onchange="handleQuickUpload(this.files)" />
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
-          <button onclick="triggerUpload('vault')" class="btn btn-primary" style="flex:1;">☁️ Upload ke Cloud Vault 24/7</button>
+          <button onclick="triggerUpload('vault')" class="btn btn-primary" style="flex:1;">☁️ Upload Banyak File ke Cloud</button>
+          <button onclick="triggerFolderUpload('vault')" class="btn" title="Upload 1 folder utuh ke Cloud">📁 1 Folder</button>
           <button id="btnQuickUploadSsd" onclick="triggerUpload('ssd')" class="btn" style="flex:1;">⚡ Kirim ke SSD PC</button>
         </div>
         <div id="uploadProgWrap" class="hidden" style="margin-top:12px;">
-          <div style="display:flex; justify-content:space-between; font-size:12px;">
-            <span id="uploadProgLabel">Mengirim...</span>
-            <span id="uploadProgPct">0%</span>
+          <div style="display:flex; justify-content:space-between; font-size:12px; gap:8px;">
+            <span id="uploadProgLabel" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Mengirim...</span>
+            <span id="uploadProgPct" style="flex-shrink:0; font-weight:700;">0%</span>
           </div>
           <div class="prog-track"><div id="uploadProgBar" class="prog-fill" style="width:0%"></div></div>
         </div>
@@ -391,13 +393,16 @@
     </section>
 
     <!-- TAB 3: CLOUD VAULT 24/7 -->
-    <section id="sec-vault" class="hidden">
+    <section id="sec-vault" class="hidden" ondragover="event.preventDefault()" ondrop="handleDropEvent(event, 'vault')">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
         <div>
-          <h2 style="font-size:16px; font-weight:700;">☁️ Cloud Vault 24/7</h2>
-          <p style="font-size:12px; color:var(--muted);">Aktif 24 jam walaupun PC di rumah mati • Pencarian isi dokumen</p>
+          <h2 style="font-size:16px; font-weight:700;">☁️ Cloud Vault 24/7 <span id="vaultCountBadge" class="badge" style="vertical-align:middle;">0 file</span></h2>
+          <p style="font-size:12px; color:var(--muted);">Aktif 24 jam walau PC mati • Bisa pilih banyak file sekaligus</p>
         </div>
-        <button onclick="triggerUpload('vault')" class="btn btn-primary btn-sm">+ Upload</button>
+        <div style="display:flex; gap:6px;">
+          <button onclick="triggerFolderUpload('vault')" class="btn btn-sm" title="Upload 1 folder">📁 Folder</button>
+          <button onclick="triggerUpload('vault')" class="btn btn-primary btn-sm">+ Banyak File</button>
+        </div>
       </div>
 
       <input id="vaultSearch" class="input" placeholder="🔍 Cari kata/topik di dalam isi PDF, Word, atau catatan..." style="margin-bottom:10px;" oninput="loadVaultFiles()" />
@@ -826,24 +831,59 @@
         return;
       }
       pendingUploadTarget = target;
-      document.getElementById('quickFileInput').value = '';
-      document.getElementById('quickFileInput').click();
+      const inp = document.getElementById('quickFileInput');
+      inp.value = '';
+      inp.click();
+    }
+
+    function triggerFolderUpload(target) {
+      pendingUploadTarget = target;
+      const inp = document.getElementById('quickFolderInput');
+      inp.value = '';
+      inp.click();
+    }
+
+    function handleDropEvent(ev, target) {
+      ev.preventDefault();
+      const card = document.getElementById('homeDropCard');
+      if (card) card.style.borderColor = 'var(--border)';
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+        pendingUploadTarget = target;
+        handleQuickUpload(ev.dataTransfer.files);
+      }
     }
 
     async function handleQuickUpload(fileList) {
       if (!fileList || !fileList.length) return;
-      for (const file of fileList) {
-        if (pendingUploadTarget === 'vault') {
-          await smartUploadToVault(file);
-        } else {
-          await uploadMultipartWithProgress(`${pcApiBase}/api/ssd/upload`, {
-            mount_id: activeMountId || (mounts[0] && mounts[0].id),
-            subpath: activeSubpath,
-            file
-          }, `Kirim ${file.name} ke SSD PC`);
+      // PENTING: Salin ke Array statis dulu supaya antrean multi-file tidak hilang di tengah upload!
+      const files = Array.from(fileList);
+      const total = files.length;
+      let okCount = 0;
+
+      for (let i = 0; i < total; i++) {
+        const file = files[i];
+        const prefix = total > 1 ? `[${i + 1}/${total}] ` : '';
+        try {
+          if (pendingUploadTarget === 'vault') {
+            await smartUploadToVault(file, prefix);
+          } else {
+            await uploadMultipartWithProgress(`${pcApiBase}/api/ssd/upload`, {
+              mount_id: activeMountId || (mounts[0] && mounts[0].id),
+              subpath: activeSubpath,
+              file
+            }, `${prefix}Kirim ${file.name} ke SSD PC`);
+          }
+          okCount++;
+        } catch (err) {
+          showToast(`⚠️ Gagal (${file.name}): ${err.message}`);
         }
       }
+
+      if (total > 1) {
+        showToast(`✅ Selesai! ${okCount} dari ${total} file berhasil diunggah.`);
+      }
       await loadVaultFiles();
+      await refreshAiDocDropdown();
       if (!document.getElementById('sec-ssd').classList.contains('hidden') && sysInfo.pc_online) {
         browseSsd(activeMountId, activeSubpath);
       }
@@ -851,40 +891,41 @@
 
     async function uploadFilesToCurrentSsd(fileList) {
       if (!fileList || !fileList.length) return;
-      for (const file of fileList) {
+      const files = Array.from(fileList);
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const prefix = files.length > 1 ? `[${i + 1}/${files.length}] ` : '';
         await uploadMultipartWithProgress(`${pcApiBase}/api/ssd/upload`, {
           mount_id: activeMountId,
           subpath: activeSubpath,
           file
-        }, `Kirim ${file.name}`);
+        }, `${prefix}Kirim ${file.name}`);
       }
       browseSsd(activeMountId, activeSubpath);
     }
 
-    async function smartUploadToVault(file) {
-      // Cek apakah Supabase Signed Upload tersedia (agar file >4.5 MB lancar di Vercel!)
-      try {
-        const prep = await apiFetch('/api/vault/prepare-upload', {
+    async function smartUploadToVault(file, prefix = '') {
+      // Gunakan Supabase Signed Upload dengan key aman agar file besar & karakter khusus 100% masuk!
+      const prep = await apiFetch('/api/vault/prepare-upload', {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name })
+      });
+      if (prep.direct_cloud && prep.signed_url) {
+        await putRawWithProgress(prep.signed_url, file, `${prefix}Cloud: ${file.name}`);
+        await apiFetch('/api/vault/finalize-upload', {
           method: 'POST',
-          body: JSON.stringify({ filename: file.name })
+          body: JSON.stringify({
+            file_id: prep.file_id,
+            orig_name: prep.orig_name,
+            storage_path: prep.storage_path,
+            size_bytes: file.size
+          })
         });
-        if (prep.direct_cloud && prep.signed_url) {
-          await putRawWithProgress(prep.signed_url, file, `Cloud Upload: ${file.name}`);
-          await apiFetch('/api/vault/finalize-upload', {
-            method: 'POST',
-            body: JSON.stringify({
-              file_id: prep.file_id,
-              orig_name: prep.orig_name,
-              storage_path: prep.storage_path,
-              size_bytes: file.size
-            })
-          });
-          showToast(`✅ ${file.name} tersimpan di Cloud Vault 24/7!`);
-          return;
-        }
-      } catch (_) {}
+        if (!prefix) showToast(`✅ ${file.name} tersimpan di Cloud Vault 24/7!`);
+        return;
+      }
 
-      await uploadMultipartWithProgress('/api/vault/upload', { file }, `Upload ${file.name} ke Vault`);
+      await uploadMultipartWithProgress('/api/vault/upload', { file }, `${prefix}Upload ${file.name}`);
     }
 
     function putRawWithProgress(signedUrl, file, label) {
@@ -981,6 +1022,8 @@
       const data = await apiFetch(`/api/vault/files?category=${encodeURIComponent(activeVaultCat)}&q=${encodeURIComponent(q)}`);
       const files = data.files || [];
       const box = document.getElementById('vaultList');
+      const cntBadge = document.getElementById('vaultCountBadge');
+      if (cntBadge) cntBadge.textContent = `${files.length} file`;
 
       if (!files.length) {
         box.innerHTML = `<div class="card" style="text-align:center; color:var(--muted); font-size:13px;">Belum ada dokumen di Vault. Klik <b>+ Upload</b> atau pin file dari <b>SSD C: / H:</b>!</div>`;
