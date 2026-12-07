@@ -7,6 +7,7 @@ Modul Hybrid untuk Vault 24/7, Clipboard Sync, & AI Second Brain:
 - Otomatis fallback ke penyimpanan lokal JSON/Disk jika Supabase belum diisi.
 """
 
+import asyncio
 import json
 import re
 import shutil
@@ -178,13 +179,16 @@ def build_extractive_summary(filename: str, text: str) -> str:
     return preview
 
 
-# Urutan model Gemini otomatis (jika satu model penuh/503 atau tidak tersedia/404,
-# Python otomatis mencoba model berikutnya agar Ask AI selalu lancar!)
+# Daftar model Gemini lengkap (diurutkan dari yang paling ringan & stabil).
+# Saat jam sibuk (HTTP 503), Python otomatis beralih ke model lain yang kosong!
 GEMINI_MODEL_CHAIN = [
-    "gemini-flash-lite-latest",
+    "gemini-2.5-flash-lite",
     "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
-    "gemini-flash-latest",
 ]
 
 
@@ -202,21 +206,46 @@ def _extract_gemini_reply(data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-async def _call_gemini_with_fallback(api_key: str, prompt: str, timeout_sec: float = 20.0) -> tuple[Optional[str], str]:
-    """Mencoba daftar model Gemini terbaru secara berurutan sampai berhasil (200 OK)."""
+async def _try_one_gemini_model(client: httpx.AsyncClient, api_key: str, model_name: str, prompt: str) -> tuple[Optional[str], str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    try:
+        resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+        if resp.status_code == 200:
+            txt = _extract_gemini_reply(resp.json())
+            if txt:
+                return txt, model_name
+        return None, f"{model_name} -> HTTP {resp.status_code}"
+    except Exception as exc:
+        return None, f"{model_name} -> {type(exc).__name__}"
+
+
+async def _call_gemini_with_fallback(api_key: str, prompt: str, timeout_sec: float = 9.0) -> tuple[Optional[str], str]:
+    """
+    Mencoba model Gemini satu per satu dengan batas waktu singkat (9 detik).
+    Jika semua sedang penuh (503) di detik tersebut, tunggu 1.2 detik lalu jalankan
+    balapan paralel (race) pada 3 model tercepat supaya anti-gagal di jam sibuk!
+    """
     last_err = ""
     async with httpx.AsyncClient(timeout=timeout_sec) as client:
         for model_name in GEMINI_MODEL_CHAIN:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-            try:
-                resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
-                if resp.status_code == 200:
-                    txt = _extract_gemini_reply(resp.json())
-                    if txt:
-                        return txt, model_name
-                last_err = f"{model_name} -> HTTP {resp.status_code}"
-            except Exception as exc:
-                last_err = f"{model_name} -> {exc}"
+            txt, info = await _try_one_gemini_model(client, api_key, model_name, prompt)
+            if txt:
+                return txt, info
+            last_err = info
+
+        # Putaran cadangan paralel setelah jeda singkat apabila semua kena lonjakan 503
+        await asyncio.sleep(1.2)
+        fast_trio = ["gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash"]
+        tasks = [asyncio.create_task(_try_one_gemini_model(client, api_key, m, prompt)) for m in fast_trio]
+        for coro in asyncio.as_completed(tasks):
+            txt, info = await coro
+            if txt:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+                return txt, info
+            last_err = info
+
     return None, last_err
 
 
@@ -526,7 +555,7 @@ async def ask_ai_brain(question: str, doc_id: str = "all") -> Dict[str, Any]:
         f"PERTANYAAN PENGGUNA: {q}"
     )
 
-    ai_text, info = await _call_gemini_with_fallback(api_key, system_prompt, timeout_sec=22.0)
+    ai_text, info = await _call_gemini_with_fallback(api_key, system_prompt, timeout_sec=9.0)
     if ai_text:
         return {
             "mode": f"gemini_ai ({info})",
