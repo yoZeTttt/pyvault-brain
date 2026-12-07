@@ -178,10 +178,51 @@ def build_extractive_summary(filename: str, text: str) -> str:
     return preview
 
 
+# Urutan model Gemini otomatis (jika satu model penuh/503 atau tidak tersedia/404,
+# Python otomatis mencoba model berikutnya agar Ask AI selalu lancar!)
+GEMINI_MODEL_CHAIN = [
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-latest",
+]
+
+
+def _extract_gemini_reply(data: Dict[str, Any]) -> Optional[str]:
+    """Mengambil teks jawaban utama dari response JSON Gemini API."""
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        normal_texts = [p["text"] for p in parts if "text" in p and not p.get("thought")]
+        if normal_texts:
+            return "\n".join(normal_texts).strip()
+        if parts and "text" in parts[-1]:
+            return parts[-1]["text"].strip()
+    except Exception:
+        return None
+    return None
+
+
+async def _call_gemini_with_fallback(api_key: str, prompt: str, timeout_sec: float = 20.0) -> tuple[Optional[str], str]:
+    """Mencoba daftar model Gemini terbaru secara berurutan sampai berhasil (200 OK)."""
+    last_err = ""
+    async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        for model_name in GEMINI_MODEL_CHAIN:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            try:
+                resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+                if resp.status_code == 200:
+                    txt = _extract_gemini_reply(resp.json())
+                    if txt:
+                        return txt, model_name
+                last_err = f"{model_name} -> HTTP {resp.status_code}"
+            except Exception as exc:
+                last_err = f"{model_name} -> {exc}"
+    return None, last_err
+
+
 async def maybe_generate_gemini_summary(filename: str, text: str) -> Optional[str]:
     cfg = load_config()
     api_key = (cfg.get("gemini_api_key") or "").strip()
-    model = cfg.get("gemini_model", "gemini-2.5-flash")
     if not api_key or not text.strip():
         return None
 
@@ -189,16 +230,8 @@ async def maybe_generate_gemini_summary(filename: str, text: str) -> Optional[st
         f"Ringkas isi dokumen bernama '{filename}' berikut dalam Bahasa Indonesia "
         f"maksimal 2 kalimat padat dan jelas:\n\n{text[:12000]}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
-            if resp.status_code == 200:
-                data = resp.json()
-                return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception:
-        return None
-    return None
+    reply, _ = await _call_gemini_with_fallback(api_key, prompt, timeout_sec=15.0)
+    return reply
 
 
 # ==================== MANAJEMEN FILE VAULT (CLOUD 24/7 + LOKAL) ====================
@@ -462,7 +495,6 @@ async def ask_ai_brain(question: str, doc_id: str = "all") -> Dict[str, Any]:
 
     cfg = load_config()
     api_key = (cfg.get("gemini_api_key") or "").strip()
-    model = cfg.get("gemini_model", "gemini-2.5-flash")
 
     if not api_key:
         return {
@@ -483,36 +515,26 @@ async def ask_ai_brain(question: str, doc_id: str = "all") -> Dict[str, Any]:
         if total_chars > 45000:
             break
 
-    context_str = "\n\n".join(context_blocks) if context_blocks else "(Belum ada dokumen di Vault)"
+    context_str = "\n\n".join(context_blocks) if context_blocks else "(Saat ini belum ada dokumen yang diunggah ke Cloud Vault)"
     system_prompt = (
-        "Kamu adalah PyVault AI Second Brain, asisten dokumen pribadi yang ramah dan akurat. "
-        "Jawablah pertanyaan pengguna dalam Bahasa Indonesia yang ringkas dan jelas berdasarkan "
-        "KONTEKS DOKUMEN berikut. Sebutkan nama dokumen (dan nomor halaman jika tertulis [Hal. X]) "
-        "sebagai sumber jawabanmu.\n\n"
+        "Kamu adalah PyVault AI Second Brain, asisten dokumen pribadi yang ramah dan pintar. "
+        "Jawablah pertanyaan pengguna dalam Bahasa Indonesia yang ringkas dan jelas. "
+        "Jika ada KONTEKS DOKUMEN, prioritaskan jawaban berdasarkan dokumen tersebut dan sebutkan nama dokumennya. "
+        "Jika belum ada dokumen di Vault, jawab pertanyaan pengguna dengan ramah sambil mengingatkan bahwa ia bisa "
+        "upload PDF/Word/TXT ke tab Cloud Vault atau klik tombol ☁️+AI dari tab SSD C: & H:.\n\n"
         f"KONTEKS DOKUMEN:\n{context_str}\n\n"
         f"PERTANYAAN PENGGUNA: {q}"
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    try:
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            resp = await client.post(url, json={"contents": [{"parts": [{"text": system_prompt}]}]})
-            if resp.status_code != 200:
-                err_detail = resp.text[:200]
-                return {
-                    "mode": "python_local_fallback",
-                    "answer": f"⚠️ Gemini API mengembalikan status {resp.status_code} ({err_detail}).\n\n"
-                              + _offline_smart_answer(q, target_docs),
-                }
-            data = resp.json()
-            ai_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            return {
-                "mode": "gemini_ai",
-                "answer": ai_text,
-            }
-    except Exception as exc:
+    ai_text, info = await _call_gemini_with_fallback(api_key, system_prompt, timeout_sec=22.0)
+    if ai_text:
         return {
-            "mode": "python_local_fallback",
-            "answer": f"⚠️ Gagal menghubungi Gemini API ({exc}). Beralih ke pencarian lokal:\n\n"
-                      + _offline_smart_answer(q, target_docs),
+            "mode": f"gemini_ai ({info})",
+            "answer": ai_text,
         }
+
+    return {
+        "mode": "python_local_fallback",
+        "answer": f"⚠️ Server Gemini sedang sibuk ({info}). Beralih ke pencarian lokal:\n\n"
+                  + _offline_smart_answer(q, target_docs),
+    }

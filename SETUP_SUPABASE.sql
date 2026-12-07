@@ -39,3 +39,8 @@ create table if not exists public.pyvault_pc_status (
 insert into storage.buckets (id, name, public)
 values ('pyvault-files', 'pyvault-files', false)
 on conflict (id) do nothing;
+
+-- 5. Berikan izin akses tabel ke service_role API Key Supabase
+grant usage on schema public to service_role, anon, authenticated;
+grant all on table public.pyvault_files, public.pyvault_clipboard, public.pyvault_pc_status to service_role;
+

@@ -103,7 +103,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "hide_system_folders": True,
     "enable_cloudflare_tunnel": True,
     "gemini_api_key": "",
-    "gemini_model": "gemini-2.5-flash",
+    "gemini_model": "gemini-flash-lite-latest",
     "supabase_url": "",
     "supabase_key": "",
     "mounts": get_default_mounts(),
