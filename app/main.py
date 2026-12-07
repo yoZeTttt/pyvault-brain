@@ -149,6 +149,25 @@ def serve_pwa_dashboard():
     return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
 
+@app.get("/sw.js")
+def serve_service_worker():
+    """Service Worker harus disajikan dari root (/) agar aplikasi HP (PWA) bisa di-install."""
+    sw_file = STATIC_DIR / "sw.js"
+    return Response(
+        content=sw_file.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
+@app.get("/manifest.json")
+def serve_manifest():
+    return Response(
+        content=(STATIC_DIR / "manifest.json").read_text(encoding="utf-8"),
+        media_type="application/manifest+json",
+    )
+
+
 @app.get("/api/ping")
 def ping_health():
     return {"ok": True, "is_cloud_server": IS_CLOUD_SERVER}

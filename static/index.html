@@ -3,8 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0f172a" />
-  <link rel="manifest" href="/static/manifest.json" />
+  <meta name="theme-color" content="#0b1120" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PyVault" />
   <title>PyVault Brain — Hybrid Cloud 24/7 & SSD Explorer</title>
   <style>
     :root {
@@ -298,6 +304,7 @@
         </div>
       </div>
       <div class="top-actions">
+        <button id="btnInstallApp" onclick="installApp()" class="btn btn-primary btn-sm hidden" title="Pasang sebagai aplikasi">📲 Install</button>
         <button id="btnTopQr" onclick="openQrModal()" class="btn btn-sm" title="Scan QR dari HP">📱 QR HP</button>
         <button onclick="openSettingsModal()" class="btn btn-sm" title="Pengaturan">⚙️</button>
       </div>
@@ -1282,6 +1289,31 @@
 
     function escapeJs(str) {
       return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    // ==================== INSTALL SEBAGAI APLIKASI HP (PWA) ====================
+    let deferredInstallPrompt = null;
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      document.getElementById('btnInstallApp').classList.remove('hidden');
+    });
+    window.addEventListener('appinstalled', () => {
+      document.getElementById('btnInstallApp').classList.add('hidden');
+      showToast('✅ PyVault terpasang di layar utama HP!');
+    });
+    async function installApp() {
+      if (!deferredInstallPrompt) {
+        showToast('Buka menu ⋮ browser → "Instal aplikasi / Tambahkan ke Layar Utama"');
+        return;
+      }
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      document.getElementById('btnInstallApp').classList.add('hidden');
     }
 
     initApp();
