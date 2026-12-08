@@ -8,4 +8,5 @@ build/
 dist/
 OUTPUT_INSTALLER/
 *.spec
+*.lnk
 static/vercel_bundle.zip
