@@ -20,13 +20,18 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.cloud_provisioning import test_cloud_connections_sync
 from app.config import (
     BASE_DIR,
     IS_CLOUD_SERVER,
+    decode_connect_code,
+    encode_connect_code,
     get_local_wifi_ip,
     has_supabase_configured,
+    is_autostart_enabled,
     load_config,
     save_config,
+    set_autostart_enabled,
 )
 from app.ssd_explorer import (
     get_mounts_with_usage,
@@ -34,7 +39,7 @@ from app.ssd_explorer import (
     resolve_safe_path,
     save_uploaded_file_to_ssd,
 )
-from app.supabase_cloud import sb_get_remote_pc_status, sb_push_pc_heartbeat_sync
+from app.supabase_cloud import sb_get_remote_pc_status, sb_push_pc_heartbeat_sync, sb_remove_pc_record
 from app.tunnel_agent import get_current_tunnel_url, get_tunnel_status_msg
 from app.vault_brain import (
     add_clipboard_item,
@@ -132,11 +137,21 @@ class FinalizeUploadRequest(BaseModel):
 
 
 class SettingsUpdateRequest(BaseModel):
+    pc_name: Optional[str] = None
     pin: Optional[str] = None
     gemini_api_key: Optional[str] = None
     supabase_url: Optional[str] = None
     supabase_key: Optional[str] = None
+    vercel_url: Optional[str] = None
+    connect_code: Optional[str] = None
+    autostart: Optional[bool] = None
     hide_system_folders: Optional[bool] = None
+
+
+class ConnectionTestRequest(BaseModel):
+    supabase_url: Optional[str] = None
+    supabase_key: Optional[str] = None
+    gemini_api_key: Optional[str] = None
 
 
 # ==================== ENDPOINT HALAMAN UTAMA & INFO HYBRID ====================
@@ -197,6 +212,8 @@ async def system_info(_: bool = Depends(verify_auth)):
             "has_supabase": has_sb,
             "pc_online": remote_pc["pc_online"],
             "pc_tunnel_url": remote_pc["tunnel_url"],
+            "active_pc_name": remote_pc.get("active_pc_name", ""),
+            "pcs": remote_pc.get("pcs", []),
             "mobile_url": remote_pc["tunnel_url"] or remote_pc["local_url"],
             "has_gemini_key": bool((cfg.get("gemini_api_key") or "").strip()),
             "hide_system_folders": cfg.get("hide_system_folders", True),
@@ -206,15 +223,22 @@ async def system_info(_: bool = Depends(verify_auth)):
     port = cfg.get("port", 8765)
     local_url = f"http://{ip}:{port}"
     tunnel_url = get_current_tunnel_url()
+    pc_name = cfg.get("pc_name", "PC Utama")
     return {
         "is_cloud_server": False,
         "has_supabase": has_sb,
         "pc_online": True,
+        "pc_name": pc_name,
+        "active_pc_name": pc_name,
+        "pcs": [{"id": pc_name, "name": pc_name, "pc_online": True, "tunnel_url": tunnel_url, "local_url": local_url}],
         "local_ip": ip,
         "port": port,
         "mobile_url": local_url,
         "pc_tunnel_url": tunnel_url,
+        "vercel_url": cfg.get("vercel_url", ""),
         "tunnel_status": get_tunnel_status_msg(),
+        "autostart": is_autostart_enabled(),
+        "connect_code": encode_connect_code(cfg) if has_sb else "",
         "has_gemini_key": bool((cfg.get("gemini_api_key") or "").strip()),
         "hide_system_folders": cfg.get("hide_system_folders", True),
     }
@@ -414,6 +438,21 @@ async def api_del_clipboard(clip_id: str, _: bool = Depends(verify_auth)):
     return {"ok": True}
 
 
+@app.delete("/api/pcs/{pc_id}")
+async def api_remove_pc(pc_id: str, _: bool = Depends(verify_auth)):
+    await sb_remove_pc_record(pc_id)
+    return {"ok": True}
+
+
+@app.post("/api/settings/test-connection")
+def api_test_connection(req: ConnectionTestRequest, _: bool = Depends(verify_auth)):
+    cfg = load_config()
+    sb_url = req.supabase_url.strip() if req.supabase_url else cfg.get("supabase_url", "")
+    sb_key = req.supabase_key.strip() if req.supabase_key else cfg.get("supabase_key", "")
+    gem_key = req.gemini_api_key.strip() if req.gemini_api_key else cfg.get("gemini_api_key", "")
+    return test_cloud_connections_sync(sb_url, sb_key, gem_key)
+
+
 @app.post("/api/settings")
 def api_update_settings(req: SettingsUpdateRequest, _: bool = Depends(verify_auth)):
     if IS_CLOUD_SERVER:
@@ -423,23 +462,44 @@ def api_update_settings(req: SettingsUpdateRequest, _: bool = Depends(verify_aut
         )
 
     cfg = load_config()
-    if req.pin is not None:
+    old_pc_name = (cfg.get("pc_name") or "").strip()
+
+    # Jika pengguna menempelkan Kode Sambung (PYV1:...), ekstrak otomatis seluruh key!
+    if req.connect_code and req.connect_code.strip():
+        try:
+            decoded = decode_connect_code(req.connect_code)
+            for k, v in decoded.items():
+                if v:
+                    cfg[k] = v
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    if req.pc_name is not None and req.pc_name.strip():
+        cfg["pc_name"] = req.pc_name.strip()[:40]
+    if req.pin is not None and req.pin.strip():
         cfg["pin"] = req.pin.strip()
-    if req.gemini_api_key is not None:
+    if req.gemini_api_key is not None and req.gemini_api_key.strip():
         cfg["gemini_api_key"] = req.gemini_api_key.strip()
-    if req.supabase_url is not None:
+    if req.supabase_url is not None and req.supabase_url.strip():
         cfg["supabase_url"] = req.supabase_url.strip().rstrip("/")
-    if req.supabase_key is not None:
+    if req.supabase_key is not None and req.supabase_key.strip():
         cfg["supabase_key"] = req.supabase_key.strip()
+    if req.vercel_url is not None and req.vercel_url.strip():
+        cfg["vercel_url"] = req.vercel_url.strip().rstrip("/")
     if req.hide_system_folders is not None:
         cfg["hide_system_folders"] = req.hide_system_folders
+    if req.autostart is not None:
+        set_autostart_enabled(req.autostart)
+
+    cfg["setup_completed"] = True
     save_config(cfg)
 
-    # Jika Supabase baru saja diisi, segera kirim sinyal Heartbeat PC Online!
     if has_supabase_configured(cfg):
         port = int(cfg.get("port", 8765))
         local_url = f"http://{get_local_wifi_ip()}:{port}"
-        sb_push_pc_heartbeat_sync(get_current_tunnel_url(), local_url, pc_online=True)
+        if old_pc_name and old_pc_name != cfg.get("pc_name"):
+            sb_push_pc_heartbeat_sync("", local_url, pc_online=False, pc_name=old_pc_name)
+        sb_push_pc_heartbeat_sync(get_current_tunnel_url(), local_url, pc_online=True, pc_name=cfg.get("pc_name"))
 
     new_pin = str(cfg.get("pin", "")).strip()
     return {
@@ -447,4 +507,5 @@ def api_update_settings(req: SettingsUpdateRequest, _: bool = Depends(verify_aut
         "new_token": _make_token(new_pin) if new_pin else "no-pin",
         "has_gemini_key": bool((cfg.get("gemini_api_key") or "").strip()),
         "has_supabase": has_supabase_configured(cfg),
+        "connect_code": encode_connect_code(cfg) if has_supabase_configured(cfg) else "",
     }

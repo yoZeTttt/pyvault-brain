@@ -265,16 +265,29 @@
 
       <!-- Pengaturan Cloud Supabase, PIN, & AI (Di PC) -->
       <div id="localSettingsForm" style="display:flex; flex-direction:column; gap:10px;">
+        <div id="connectCodeShareBox" class="hidden" style="padding:10px; border-radius:10px; background:var(--bg); border:1px solid var(--primary); font-size:12px;">
+          <div style="font-weight:700; margin-bottom:4px;">🔗 Kode Sambung untuk PC Ke-2 / Laptop</div>
+          <p style="color:var(--muted); font-size:11.5px; margin-bottom:8px;">Copy kode ini lalu tempel di Installer PC lain supaya langsung tersambung ke Cloud yang sama:</p>
+          <button type="button" onclick="copyConnectCode()" class="btn btn-primary btn-sm" style="width:100%;">📋 Salin Kode Sambung (PYV1:...)</button>
+        </div>
         <div>
-          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">☁️ Supabase Project URL (Untuk Cloud Vault 24/7 saat PC Mati)</label>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🖥️ Nama PC Ini (Muncul di pilihan PC pada HP)</label>
+          <input id="setPcName" class="input" placeholder="Contoh: PC Rumah / Laptop / PC Kantor" />
+        </div>
+        <div>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">⚡ Atau Tempel Kode Sambung dari PC Pertama (Opsional)</label>
+          <input id="setConnectCode" class="input" placeholder="PYV1:..." style="font-family:monospace;" />
+        </div>
+        <div>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">☁️ Supabase Project URL</label>
           <input id="setSupabaseUrl" class="input" placeholder="https://xxxx.supabase.co" />
         </div>
         <div>
           <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🔑 Supabase Secret / Service Role Key</label>
-          <input id="setSupabaseKey" type="password" class="input" placeholder="eyJhbGciOi..." />
+          <input id="setSupabaseKey" type="password" class="input" placeholder="sb_secret_... atau eyJ..." />
         </div>
         <div>
-          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🧠 Gemini API Key (Opsional — untuk Gemini 2.5 Flash AI)</label>
+          <label style="font-size:12px; color:var(--muted); display:block; margin-bottom:4px;">🧠 Gemini API Key (Opsional)</label>
           <input id="setGeminiKey" type="password" class="input" placeholder="AIzaSy..." />
         </div>
         <div>
@@ -282,10 +295,18 @@
           <input id="setPin" type="password" class="input" placeholder="Kosongkan jika tidak ingin diubah" />
         </div>
         <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+          <input id="setAutostart" type="checkbox" />
+          Jalankan PyVault otomatis saat Windows nyala
+        </label>
+        <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
           <input id="setHideSys" type="checkbox" checked />
           Sembunyikan folder sistem Windows (C:\Windows, $Recycle.Bin, dll)
         </label>
-        <button onclick="saveSettings()" class="btn btn-primary" style="margin-top:4px;">💾 Simpan ke PC</button>
+        <div id="connTestResult" class="hidden" style="padding:9px 11px; border-radius:9px; background:var(--bg); border:1px solid var(--border); font-size:12px; line-height:1.45;"></div>
+        <div style="display:flex; gap:8px; margin-top:4px;">
+          <button type="button" onclick="runConnectionTest()" class="btn" style="flex:1;">🧪 Tes Koneksi</button>
+          <button type="button" onclick="saveSettings()" class="btn btn-primary" style="flex:1;">💾 Simpan ke PC</button>
+        </div>
       </div>
     </div>
   </div>
@@ -317,9 +338,10 @@
     <!-- TAB 1: HOME & QUICK DROP -->
     <section id="sec-home">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <span style="font-size:13px; font-weight:700;">⚡ Status SSD PC Rumah</span>
+        <span style="font-size:13px; font-weight:700;">⚡ Status SSD PC</span>
         <button onclick="refreshSystemAndMounts()" class="btn btn-sm">🔄 Refresh</button>
       </div>
+      <div id="multiPcBarHome" class="pill-row hidden" style="margin-bottom:8px;"></div>
       <div id="homeSsdCards" class="grid-2" style="margin-bottom:14px;"></div>
 
       <!-- Quick Upload Dropzone -->
@@ -359,9 +381,10 @@
     <section id="sec-ssd" class="hidden">
       <!-- Panel Saat PC ONLINE -->
       <div id="ssdOnlineContainer">
+        <div id="multiPcBarSsd" class="pill-row hidden" style="margin-bottom:8px;"></div>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
           <div>
-            <h2 style="font-size:16px; font-weight:700;">⚡ Penjelajah SSD PC (C: & H:)</h2>
+            <h2 style="font-size:16px; font-weight:700;">⚡ Penjelajah SSD (<span id="activePcTitle">PC</span>)</h2>
             <p style="font-size:12px; color:var(--muted);">Bebas buka subfolder & download file kecil/besar ke HP</p>
           </div>
           <div style="display:flex; gap:6px;">
@@ -560,29 +583,48 @@
       if (tab === 'ai') refreshAiDocDropdown();
     }
 
+    let selectedPcId = localStorage.getItem('pyvault_selected_pc') || '';
+
     async function refreshSystemAndMounts() {
       sysInfo = await apiFetch('/api/system/info');
       const dot = document.getElementById('statusDot');
       const statusTxt = document.getElementById('sysStatusText');
+      const pcs = sysInfo.pcs || [];
 
       if (!sysInfo.is_cloud_server) {
         pcApiBase = '';
         dot.className = 'dot-online';
         const cloudTag = sysInfo.has_supabase ? ' • Cloud 24/7 ✓' : '';
-        statusTxt.textContent = `PC Online${cloudTag}`;
+        const pName = sysInfo.pc_name || 'PC Lokal';
+        statusTxt.textContent = `${pName}: Online${cloudTag}`;
+        document.getElementById('activePcTitle').textContent = pName;
         document.getElementById('btnTopQr').classList.remove('hidden');
       } else {
         document.getElementById('btnTopQr').classList.add('hidden');
+        // Pilih PC aktif dari daftar Multi-PC
+        let chosen = pcs.find(p => p.id === selectedPcId);
+        if (!chosen || (!chosen.pc_online && pcs.some(p => p.pc_online))) {
+          chosen = pcs.find(p => p.pc_online) || pcs[0] || null;
+        }
+        if (chosen) {
+          selectedPcId = chosen.id;
+          sysInfo.pc_online = Boolean(chosen.pc_online && chosen.tunnel_url);
+          sysInfo.pc_tunnel_url = chosen.tunnel_url || '';
+          document.getElementById('activePcTitle').textContent = chosen.name;
+        }
+
         if (sysInfo.pc_online && sysInfo.pc_tunnel_url) {
           pcApiBase = sysInfo.pc_tunnel_url.replace(/\/$/, '');
           dot.className = 'dot-online';
-          statusTxt.textContent = 'PC Rumah: Online (Tunnel SSD Aktif)';
+          statusTxt.textContent = `${chosen ? chosen.name : 'PC'}: Online (Tunnel Aktif)`;
         } else {
           pcApiBase = '';
           dot.className = 'dot-offline';
-          statusTxt.textContent = 'PC Rumah: Mati • Cloud 24/7 Aktif';
+          statusTxt.textContent = 'Semua PC Mati • Cloud 24/7 Aktif';
         }
       }
+
+      renderMultiPcSwitchers(pcs);
 
       document.getElementById('aiModeSubtitle').textContent = sysInfo.has_gemini_key
         ? '🟢 Mode Gemini AI 24/7 Aktif — Siap menganalisis dokumenmu'
@@ -595,6 +637,36 @@
       } else {
         mounts = [];
         renderHomeSsdCards();
+      }
+    }
+
+    function renderMultiPcSwitchers(pcs) {
+      const bars = [document.getElementById('multiPcBarHome'), document.getElementById('multiPcBarSsd')];
+      if (!sysInfo.is_cloud_server || pcs.length <= 1) {
+        bars.forEach(b => b && b.classList.add('hidden'));
+        return;
+      }
+      const html = pcs.map(p => {
+        const dotIco = p.pc_online ? '🟢' : '⚫';
+        const activeCls = p.id === selectedPcId ? 'pill active' : 'pill';
+        return `<button class="${activeCls}" onclick="selectTargetPc('${escapeJs(p.id)}')">${dotIco} ${escapeHtml(p.name)}</button>`;
+      }).join('');
+      bars.forEach(b => {
+        if (b) {
+          b.innerHTML = html;
+          b.classList.remove('hidden');
+        }
+      });
+    }
+
+    async function selectTargetPc(pcId) {
+      selectedPcId = pcId;
+      localStorage.setItem('pyvault_selected_pc', pcId);
+      activeMountId = '';
+      activeSubpath = '';
+      await refreshSystemAndMounts();
+      if (!document.getElementById('sec-ssd').classList.contains('hidden') && sysInfo.pc_online && activeMountId) {
+        browseSsd(activeMountId, '');
       }
     }
 
@@ -1200,8 +1272,46 @@
       document.getElementById('cloudNoticeInSettings').classList.toggle('hidden', !isCloud);
       document.getElementById('localSettingsForm').classList.toggle('hidden', isCloud);
       document.getElementById('pcMountSettingsBlock').classList.toggle('hidden', !canAccessSsd);
+      if (!isCloud) {
+        document.getElementById('setPcName').value = sysInfo.pc_name || '';
+        document.getElementById('setHideSys').checked = Boolean(sysInfo.hide_system_folders);
+        document.getElementById('setAutostart').checked = Boolean(sysInfo.autostart);
+        document.getElementById('connectCodeShareBox').classList.toggle('hidden', !sysInfo.connect_code);
+      }
+      document.getElementById('connTestResult').classList.add('hidden');
       renderSettingsMounts();
       toggleModal('settingsModal', true);
+    }
+
+    function copyConnectCode() {
+      if (!sysInfo.connect_code) return;
+      navigator.clipboard.writeText(sysInfo.connect_code).then(() => {
+        showToast('📋 Kode Sambung disalin! Tempel di Installer PC ke-2.');
+      });
+    }
+
+    async function runConnectionTest() {
+      const box = document.getElementById('connTestResult');
+      box.classList.remove('hidden');
+      box.textContent = '⏳ Menguji koneksi ke Supabase & Gemini AI...';
+      try {
+        const sbUrl = document.getElementById('setSupabaseUrl').value.trim();
+        const sbKey = document.getElementById('setSupabaseKey').value.trim();
+        const gemVal = document.getElementById('setGeminiKey').value.trim();
+        const res = await apiFetch('/api/settings/test-connection', {
+          method: 'POST',
+          body: JSON.stringify({
+            supabase_url: sbUrl || null,
+            supabase_key: sbKey || null,
+            gemini_api_key: gemVal || null
+          })
+        });
+        box.innerHTML =
+          `<div>☁️ <b>Supabase:</b> ${res.supabase_ok ? '✅' : '⚠️'} ${escapeHtml(res.supabase_msg)}</div>` +
+          `<div style="margin-top:4px;">🧠 <b>Gemini AI:</b> ${res.gemini_ok ? '✅' : 'ℹ️'} ${escapeHtml(res.gemini_msg)}</div>`;
+      } catch (e) {
+        box.textContent = '⚠️ Gagal tes: ' + e.message;
+      }
     }
 
     function renderSettingsMounts() {
@@ -1249,13 +1359,18 @@
     }
 
     async function saveSettings() {
+      const pcName = document.getElementById('setPcName').value.trim();
+      const connCode = document.getElementById('setConnectCode').value.trim();
       const pinVal = document.getElementById('setPin').value.trim();
       const gemVal = document.getElementById('setGeminiKey').value.trim();
       const sbUrl = document.getElementById('setSupabaseUrl').value.trim();
       const sbKey = document.getElementById('setSupabaseKey').value.trim();
       const hideSys = document.getElementById('setHideSys').checked;
+      const autostart = document.getElementById('setAutostart').checked;
 
-      const payload = { hide_system_folders: hideSys };
+      const payload = { hide_system_folders: hideSys, autostart };
+      if (pcName) payload.pc_name = pcName;
+      if (connCode) payload.connect_code = connCode;
       if (pinVal) payload.pin = pinVal;
       if (gemVal) payload.gemini_api_key = gemVal;
       if (sbUrl) payload.supabase_url = sbUrl;
@@ -1266,15 +1381,15 @@
           method: 'POST',
           body: JSON.stringify(payload)
         });
-        if (pinVal && res.new_token) {
+        if ((pinVal || connCode) && res.new_token) {
           authToken = res.new_token;
           localStorage.setItem('pyvault_token', authToken);
         }
-        ['setPin', 'setGeminiKey', 'setSupabaseUrl', 'setSupabaseKey'].forEach(id => {
+        ['setConnectCode', 'setPin', 'setGeminiKey', 'setSupabaseUrl', 'setSupabaseKey'].forEach(id => {
           document.getElementById(id).value = '';
         });
         toggleModal('settingsModal', false);
-        showToast('✅ Pengaturan Hybrid tersimpan!');
+        showToast('✅ Pengaturan Hybrid & Multi-PC tersimpan!');
         initApp();
       } catch (e) {
         showToast('⚠️ ' + e.message);
