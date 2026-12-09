@@ -9,10 +9,12 @@ Modul Hybrid untuk Vault 24/7, Clipboard Sync, & AI Second Brain:
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import tempfile
 import uuid
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -20,8 +22,8 @@ from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import HTTPException, UploadFile
 
-from app.config import DATA_DIR, VAULT_FILES_DIR, has_supabase_configured, load_config
-from app.ssd_explorer import format_size
+from app.config import DATA_DIR, IS_CLOUD_SERVER, VAULT_FILES_DIR, has_supabase_configured, load_config
+from app.ssd_explorer import PRECOMPRESSED_EXTS, format_size
 from app.supabase_cloud import (
     sb_create_signed_download,
     sb_create_signed_upload,
@@ -133,6 +135,21 @@ def detect_category(filename: str, extracted_text: str) -> str:
     return "Dokumen"
 
 
+def _clean_display_relpath(raw_name: str) -> str:
+    """
+    Membersihkan nama file sambil tetap mempertahankan nama folder jika di-upload
+    menggunakan tombol '📁 Folder' (misal: 'Materi Kuliah/Bab 1.pdf'), tanpa mengizinkan '..'.
+    """
+    norm = (raw_name or "dokumen_cloud.bin").replace("\\", "/").strip("/")
+    parts = [p.strip() for p in norm.split("/") if p.strip() and p.strip() not in (".", "..")]
+    if not parts:
+        return "dokumen_cloud.bin"
+    # Batasi maksimal kedalaman 4 level supaya tetap rapi di layar HP
+    if len(parts) > 4:
+        parts = [parts[0]] + parts[-3:]
+    return "/".join(parts)
+
+
 def _make_safe_storage_key(file_id: str, filename: str) -> str:
     """
     Membuat key penyimpanan yang 100% aman untuk Supabase Storage (hanya huruf,
@@ -140,7 +157,8 @@ def _make_safe_storage_key(file_id: str, filename: str) -> str:
     khusus seperti [ ], #, %, &, spasi, atau emoji TIDAK pernah gagal (InvalidKey)!
     Nama asli file tetap disimpan utuh di kolom 'name' database.
     """
-    p = Path(filename or "file.bin")
+    leaf_name = Path((filename or "file.bin").replace("\\", "/")).name
+    p = Path(leaf_name or "file.bin")
     clean_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", p.stem).strip("_")[:60] or "file"
     clean_ext = re.sub(r"[^a-zA-Z0-9.]+", "", p.suffix.lower())[:12]
     return f"{file_id}_{clean_stem}{clean_ext}"
@@ -307,13 +325,13 @@ async def list_vault_files(category: str = "all", query: str = "") -> List[Dict[
 async def prepare_direct_cloud_upload(filename: str) -> Dict[str, Any]:
     """
     Membuat Signed Upload URL ke Supabase Storage dengan key ASCII aman agar
-    semua nama file (termasuk spasi, kurung siku, #, %) berhasil 100%!
+    semua nama file (termasuk folder path, spasi, kurung siku, #, %) berhasil 100%!
     """
     if not has_supabase_configured():
         return {"direct_cloud": False}
 
     file_id = uuid.uuid4().hex[:12]
-    orig_name = Path(filename or "dokumen_cloud.bin").name
+    orig_name = _clean_display_relpath(filename or "dokumen_cloud.bin")
     storage_path = _make_safe_storage_key(file_id, orig_name)
     signed = await sb_create_signed_upload(storage_path)
     return {
@@ -366,7 +384,7 @@ async def finalize_direct_cloud_upload(file_id: str, orig_name: str, storage_pat
 
 async def add_file_to_vault_from_upload(upload: UploadFile) -> Dict[str, Any]:
     file_id = uuid.uuid4().hex[:12]
-    orig_name = Path(upload.filename or "dokumen_vault.bin").name
+    orig_name = _clean_display_relpath(upload.filename or "dokumen_vault.bin")
     stored_name = _make_safe_storage_key(file_id, orig_name)
     dest_path = VAULT_FILES_DIR / stored_name
 
@@ -428,7 +446,8 @@ async def resolve_vault_download(file_id: str) -> Dict[str, Any]:
         row = await sb_get_single_file(file_id)
         if not row:
             raise HTTPException(status_code=404, detail="File tidak ditemukan di Cloud Vault.")
-        signed_url = await sb_create_signed_download(row["storage_path"], row["name"])
+        leaf_filename = Path(row["name"].replace("\\", "/")).name
+        signed_url = await sb_create_signed_download(row["storage_path"], leaf_filename)
         return {"is_cloud_redirect": True, "url": signed_url}
 
     db = _load_db()
@@ -437,8 +456,89 @@ async def resolve_vault_download(file_id: str) -> Dict[str, Any]:
             p = VAULT_FILES_DIR / f["stored_name"]
             if not p.exists():
                 raise HTTPException(status_code=404, detail="File fisik tidak ditemukan di Vault lokal.")
-            return {"is_cloud_redirect": False, "path": p, "name": f["name"]}
+            leaf_filename = Path(f["name"].replace("\\", "/")).name
+            return {"is_cloud_redirect": False, "path": p, "name": leaf_filename}
     raise HTTPException(status_code=404, detail="ID file Vault tidak ditemukan.")
+
+
+async def create_vault_batch_zip(
+    folder_prefix: str = "",
+    category: str = "all",
+    query: str = "",
+    ids_csv: str = "",
+) -> Dict[str, Any]:
+    """
+    Membungkus satu folder atau banyak file dari Cloud Vault 24/7 menjadi 1 file .zip
+    agar pengguna bisa download sekaligus tanpa harus klik satu-satu!
+    """
+    files = await list_vault_files(category=category, query=query)
+    selected_ids = {x.strip() for x in ids_csv.split(",") if x.strip()}
+    clean_folder = folder_prefix.strip().strip("/")
+
+    targets = []
+    for f in files:
+        if selected_ids and f["id"] not in selected_ids:
+            continue
+        if clean_folder:
+            norm_name = f["name"].replace("\\", "/")
+            if not (norm_name.startswith(clean_folder + "/") or norm_name == clean_folder):
+                continue
+        targets.append(f)
+
+    if not targets:
+        raise HTTPException(status_code=404, detail="Tidak ada file di Vault yang cocok untuk dibungkus ke ZIP.")
+
+    zip_title = re.sub(r"[^a-zA-Z0-9_\- ]+", "_", clean_folder).strip() if clean_folder else "Cloud_Vault_PyVault"
+    zip_filename = f"{zip_title}.zip"
+
+    tmp_fd, tmp_path_str = tempfile.mkstemp(suffix=".zip", prefix="pyvault_cloud_")
+    os.close(tmp_fd)
+    tmp_zip_path = Path(tmp_path_str)
+
+    use_sb = has_supabase_configured()
+    used_arcnames: set[str] = set()
+
+    try:
+        with zipfile.ZipFile(tmp_zip_path, "w", allowZip64=True) as zf:
+            for item in targets:
+                arcname = item["name"].replace("\\", "/").lstrip("/") or "file.bin"
+                # Cegah duplikat nama file di dalam ZIP yang sama
+                if arcname in used_arcnames:
+                    p_arc = Path(arcname)
+                    arcname = str(p_arc.with_name(f"{p_arc.stem}_{item['id'][:5]}{p_arc.suffix}")).replace("\\", "/")
+                used_arcnames.add(arcname)
+
+                ext = Path(arcname).suffix.lower()
+                comp = zipfile.ZIP_STORED if ext in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+
+                if use_sb:
+                    raw_bytes = await sb_download_bytes(item["stored_name"])
+                    zf.writestr(arcname, raw_bytes, compress_type=comp)
+                else:
+                    local_p = VAULT_FILES_DIR / item["stored_name"]
+                    if local_p.exists():
+                        zf.write(local_p, arcname=arcname, compress_type=comp)
+
+        zip_size = tmp_zip_path.stat().st_size
+        # Jika berjalan di Vercel Serverless dan ukuran ZIP > 3.5 MB,
+        # unggah sementara ke Supabase Storage lalu redirect agar tidak kena batas 4.5 MB Vercel!
+        if IS_CLOUD_SERVER and use_sb and zip_size > 3_500_000:
+            temp_storage_key = f"_temp_zips/{uuid.uuid4().hex[:10]}_{re.sub(r'[^a-zA-Z0-9._-]+', '_', zip_filename)}"
+            await sb_upload_file_bytes(temp_storage_key, tmp_zip_path.read_bytes(), content_type="application/zip")
+            try:
+                tmp_zip_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            signed_url = await sb_create_signed_download(temp_storage_key, zip_filename, expires_in=1800)
+            return {"is_cloud_redirect": True, "url": signed_url}
+
+        return {"is_cloud_redirect": False, "path": tmp_zip_path, "name": zip_filename}
+    except Exception as exc:
+        try:
+            tmp_zip_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail=f"Gagal membuat ZIP Cloud Vault: {exc}")
 
 
 async def delete_vault_file(file_id: str) -> None:

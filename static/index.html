@@ -387,7 +387,8 @@
             <h2 style="font-size:16px; font-weight:700;">⚡ Penjelajah SSD (<span id="activePcTitle">PC</span>)</h2>
             <p style="font-size:12px; color:var(--muted);">Bebas buka subfolder & download file kecil/besar ke HP</p>
           </div>
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+            <a id="btnZipCurrentSsdDir" href="#" onclick="showToast('📦 Membungkus isi folder ini ke ZIP...')" class="btn btn-sm hidden" title="Download seluruh isi folder yang sedang dibuka">⬇ ZIP Folder Ini</a>
             <input type="file" id="ssdHereUpload" class="hidden" multiple onchange="uploadFilesToCurrentSsd(this.files)" />
             <button onclick="document.getElementById('ssdHereUpload').click()" class="btn btn-primary btn-sm">+ Upload Sini</button>
           </div>
@@ -424,12 +425,13 @@
 
     <!-- TAB 3: CLOUD VAULT 24/7 -->
     <section id="sec-vault" class="hidden" ondragover="event.preventDefault()" ondrop="handleDropEvent(event, 'vault')">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
         <div>
           <h2 style="font-size:16px; font-weight:700;">☁️ Cloud Vault 24/7 <span id="vaultCountBadge" class="badge" style="vertical-align:middle;">0 file</span></h2>
-          <p style="font-size:12px; color:var(--muted);">Aktif 24 jam walau PC mati • Bisa pilih banyak file sekaligus</p>
+          <p style="font-size:12px; color:var(--muted);">Aktif 24 jam walau PC mati • Bisa download per-folder / semua sekaligus</p>
         </div>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="btnZipAllVault" onclick="downloadAllVaultZip()" class="btn btn-sm hidden" title="Download semua file di daftar ini sebagai 1 ZIP">⬇ ZIP Semua</button>
           <button onclick="triggerFolderUpload('vault')" class="btn btn-sm" title="Upload 1 folder">📁 Folder</button>
           <button onclick="triggerUpload('vault')" class="btn btn-primary btn-sm">+ Banyak File</button>
         </div>
@@ -446,6 +448,7 @@
         <button class="pill" onclick="setVaultCat('Aplikasi', this)">📦 File/ZIP</button>
       </div>
 
+      <div id="vaultFoldersBox" class="hidden" style="margin-bottom:12px;"></div>
       <div id="vaultList"></div>
     </section>
 
@@ -775,6 +778,16 @@
         renderSsdUsageBanner(mountId, data);
         renderBreadcrumbs(data.breadcrumbs || []);
         document.getElementById('btnSsdUp').classList.toggle('hidden', currentParentSubpath === null);
+
+        // Tampilkan tombol "⬇ ZIP Folder Ini" apabila bukan berada di root utama SSD (C:\ atau H:\)
+        const btnZipHere = document.getElementById('btnZipCurrentSsdDir');
+        if (data.is_drive_root) {
+          btnZipHere.classList.add('hidden');
+        } else {
+          btnZipHere.href = `${pcApiBase}/api/ssd/download-folder?mount_id=${encodeURIComponent(mountId)}&subpath=${encodeURIComponent(activeSubpath)}&token=${encodeURIComponent(authToken)}`;
+          btnZipHere.classList.remove('hidden');
+        }
+
         renderSsdItems(cachedSsdItems);
       } catch (e) {
         showToast('⚠️ ' + e.message);
@@ -845,6 +858,7 @@
 
       box.innerHTML = items.map(it => {
         if (it.is_dir) {
+          const zipFolderUrl = `${pcApiBase}/api/ssd/download-folder?mount_id=${encodeURIComponent(activeMountId)}&subpath=${encodeURIComponent(it.rel_path)}&token=${encodeURIComponent(authToken)}`;
           return `
             <div class="item-row clickable" onclick="browseSsd('${activeMountId}', '${escapeJs(it.rel_path)}')">
               <div class="item-main">
@@ -854,7 +868,10 @@
                   <div class="item-meta"><span>Subfolder</span> • <span>${it.modified}</span></div>
                 </div>
               </div>
-              <div class="item-actions"><span style="font-size:12px; color:#60a5fa; font-weight:700;">Buka →</span></div>
+              <div class="item-actions">
+                <a href="${zipFolderUrl}" onclick="event.stopPropagation(); showToast('📦 Membungkus folder ${escapeJs(it.name)}.zip...')" class="btn btn-sm" title="Download seluruh isi folder ini sekaligus (.zip)">⬇ ZIP</a>
+                <span style="font-size:12px; color:#60a5fa; font-weight:700; margin-left:4px;">Buka →</span>
+              </div>
             </div>
           `;
         }
@@ -984,13 +1001,18 @@
     }
 
     async function smartUploadToVault(file, prefix = '') {
+      // Pertahankan nama folder apabila di-upload lewat tombol "📁 Folder" (webkitRelativePath)
+      const displayFilename = (file.webkitRelativePath && file.webkitRelativePath.includes('/'))
+        ? file.webkitRelativePath
+        : file.name;
+
       // Gunakan Supabase Signed Upload dengan key aman agar file besar & karakter khusus 100% masuk!
       const prep = await apiFetch('/api/vault/prepare-upload', {
         method: 'POST',
-        body: JSON.stringify({ filename: file.name })
+        body: JSON.stringify({ filename: displayFilename })
       });
       if (prep.direct_cloud && prep.signed_url) {
-        await putRawWithProgress(prep.signed_url, file, `${prefix}Cloud: ${file.name}`);
+        await putRawWithProgress(prep.signed_url, file, `${prefix}Cloud: ${displayFilename}`);
         await apiFetch('/api/vault/finalize-upload', {
           method: 'POST',
           body: JSON.stringify({
@@ -1000,11 +1022,11 @@
             size_bytes: file.size
           })
         });
-        if (!prefix) showToast(`✅ ${file.name} tersimpan di Cloud Vault 24/7!`);
+        if (!prefix) showToast(`✅ ${displayFilename} tersimpan di Cloud Vault 24/7!`);
         return;
       }
 
-      await uploadMultipartWithProgress('/api/vault/upload', { file }, `${prefix}Upload ${file.name}`);
+      await uploadMultipartWithProgress('/api/vault/upload', { file }, `${prefix}Upload ${displayFilename}`);
     }
 
     function putRawWithProgress(signedUrl, file, label) {
@@ -1101,12 +1123,48 @@
       const data = await apiFetch(`/api/vault/files?category=${encodeURIComponent(activeVaultCat)}&q=${encodeURIComponent(q)}`);
       const files = data.files || [];
       const box = document.getElementById('vaultList');
+      const foldersBox = document.getElementById('vaultFoldersBox');
+      const btnZipAll = document.getElementById('btnZipAllVault');
       const cntBadge = document.getElementById('vaultCountBadge');
       if (cntBadge) cntBadge.textContent = `${files.length} file`;
+      if (btnZipAll) btnZipAll.classList.toggle('hidden', files.length < 2);
 
       if (!files.length) {
-        box.innerHTML = `<div class="card" style="text-align:center; color:var(--muted); font-size:13px;">Belum ada dokumen di Vault. Klik <b>+ Upload</b> atau pin file dari <b>SSD C: / H:</b>!</div>`;
+        if (foldersBox) foldersBox.classList.add('hidden');
+        box.innerHTML = `<div class="card" style="text-align:center; color:var(--muted); font-size:13px;">Belum ada dokumen di Vault. Klik <b>+ Banyak File</b>, <b>📁 Folder</b>, atau pin file dari <b>SSD</b>!</div>`;
         return;
+      }
+
+      // Kelompokkan folder otomatis apabila ada file hasil upload "📁 Folder" (mengandung '/')
+      const folderCounts = {};
+      files.forEach(f => {
+        const norm = String(f.name || '').replace(/\\/g, '/');
+        if (norm.includes('/')) {
+          const topFolder = norm.split('/')[0];
+          folderCounts[topFolder] = (folderCounts[topFolder] || 0) + 1;
+        }
+      });
+      const folderNames = Object.keys(folderCounts);
+      if (foldersBox && folderNames.length) {
+        foldersBox.classList.remove('hidden');
+        foldersBox.innerHTML = `
+          <div class="card" style="padding:12px; margin-bottom:0;">
+            <div style="font-size:12px; font-weight:700; color:#93c5fd; margin-bottom:8px;">📁 Download 1 Folder Utuh dari Cloud (.zip):</div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${folderNames.map(fn => {
+                const fZipUrl = `/api/vault/download-zip?folder=${encodeURIComponent(fn)}&token=${encodeURIComponent(authToken)}`;
+                return `
+                  <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:9px; background:var(--bg); border:1px solid var(--border); font-size:12.5px;">
+                    <span>📁 <b>${escapeHtml(fn)}</b> <span style="color:var(--muted);">(${folderCounts[fn]} file)</span></span>
+                    <a href="${fZipUrl}" onclick="showToast('📦 Menyiapkan ${escapeJs(fn)}.zip dari Cloud...')" class="btn btn-primary btn-sm">⬇ ZIP Folder</a>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else if (foldersBox) {
+        foldersBox.classList.add('hidden');
       }
 
       box.innerHTML = files.map(f => {
@@ -1132,6 +1190,13 @@
           </div>
         `;
       }).join('');
+    }
+
+    function downloadAllVaultZip() {
+      const q = document.getElementById('vaultSearch').value.trim();
+      const url = `/api/vault/download-zip?category=${encodeURIComponent(activeVaultCat)}&q=${encodeURIComponent(q)}&token=${encodeURIComponent(authToken)}`;
+      showToast('📦 Membungkus semua file Cloud Vault menjadi 1 ZIP...');
+      window.location.href = url;
     }
 
     async function deleteVaultItem(id) {

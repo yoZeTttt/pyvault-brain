@@ -11,6 +11,8 @@ Modul inti untuk menjelajahi Multi-Folder & Full SSD (C: dan H:) dari HP:
 
 import os
 import shutil
+import tempfile
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -18,6 +20,15 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException, UploadFile
 
 from app.config import HIDDEN_SYSTEM_ITEMS, load_config
+
+# Daftar ekstensi file yang sudah terkompresi dari sananya.
+# Saat membungkus folder SSD ke .zip, file jenis ini memakai mode ZIP_STORED
+# agar proses pembuatan ZIP ratusan MB / bergiga-giga selesai super cepat tanpa membebani CPU!
+PRECOMPRESSED_EXTS = {
+    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".mp3", ".aac", ".ogg", ".flac",
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".zip", ".rar", ".7z", ".gz",
+    ".apk", ".exe", ".msi", ".pdf", ".docx", ".xlsx", ".pptx",
+}
 
 
 def format_size(num_bytes: float) -> str:
@@ -199,6 +210,7 @@ def list_directory(mount_id: str, subpath: str = "", search_query: str = "") -> 
 
     return {
         "mount": mount,
+        "is_drive_root": is_drive_root,
         "current_subpath": rel_current,
         "display_path": str(target_dir),
         "parent_subpath": parent_subpath,
@@ -207,6 +219,71 @@ def list_directory(mount_id: str, subpath: str = "", search_query: str = "") -> 
         "file_count": len(files),
         "items": folders + files,
     }
+
+
+def create_ssd_folder_zip(mount_id: str, subpath: str = "") -> tuple[Path, str]:
+    """
+    Membungkus seluruh isi sebuah folder (termasuk subfolder di dalamnya) di SSD
+    menjadi 1 file .zip sementara di disk (hemat RAM!) agar HP tinggal download 1x saja.
+    """
+    cfg = load_config()
+    hide_sys = cfg.get("hide_system_folders", True)
+    target_dir = resolve_safe_path(mount_id, subpath)
+
+    if not target_dir.is_dir():
+        raise HTTPException(status_code=400, detail="Target yang dipilih bukan sebuah folder.")
+
+    # Cegah men-ZIP root drive utuh seperti C:\ atau H:\ secara tidak sengaja
+    if len(target_dir.parts) == 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Tidak dapat men-ZIP seluruh drive SSD sekaligus. Silakan pilih folder di dalamnya!",
+        )
+
+    folder_title = target_dir.name or "Folder_SSD"
+    safe_zip_name = f"{folder_title}.zip"
+
+    tmp_fd, tmp_path_str = tempfile.mkstemp(suffix=".zip", prefix="pyvault_ssd_")
+    os.close(tmp_fd)
+    tmp_zip_path = Path(tmp_path_str)
+
+    files_added = 0
+    try:
+        with zipfile.ZipFile(tmp_zip_path, "w", allowZip64=True) as zf:
+            for root, dirs, files in os.walk(target_dir):
+                if hide_sys:
+                    dirs[:] = [
+                        d for d in dirs
+                        if d.lower() not in HIDDEN_SYSTEM_ITEMS and not d.startswith("$")
+                    ]
+
+                root_p = Path(root)
+                for fname in files:
+                    if hide_sys and fname.lower() in HIDDEN_SYSTEM_ITEMS:
+                        continue
+                    full_f = root_p / fname
+                    try:
+                        rel_inside = full_f.relative_to(target_dir)
+                        arcname = str(Path(folder_title) / rel_inside).replace("\\", "/")
+                        ext = full_f.suffix.lower()
+                        comp = zipfile.ZIP_STORED if ext in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                        zf.write(full_f, arcname=arcname, compress_type=comp)
+                        files_added += 1
+                    except (PermissionError, OSError):
+                        # Lewati jika ada 1 file yang sedang dikunci aplikasi Windows lain
+                        continue
+
+            # Jika folder ternyata kosong melompong, tetap buat entry folder-nya agar ZIP valid
+            if files_added == 0:
+                zf.writestr(f"{folder_title}/", b"")
+
+        return tmp_zip_path, safe_zip_name
+    except Exception as exc:
+        try:
+            tmp_zip_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail=f"Gagal membungkus folder ke ZIP: {exc}")
 
 
 def save_uploaded_file_to_ssd(mount_id: str, subpath: str, upload: UploadFile) -> Dict[str, Any]:

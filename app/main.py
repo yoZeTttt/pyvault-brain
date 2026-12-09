@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from app.cloud_provisioning import test_cloud_connections_sync
 from app.config import (
@@ -34,6 +35,7 @@ from app.config import (
     set_autostart_enabled,
 )
 from app.ssd_explorer import (
+    create_ssd_folder_zip,
     get_mounts_with_usage,
     list_directory,
     resolve_safe_path,
@@ -45,6 +47,7 @@ from app.vault_brain import (
     add_clipboard_item,
     add_file_to_vault_from_upload,
     ask_ai_brain,
+    create_vault_batch_zip,
     delete_clipboard_item,
     delete_vault_file,
     finalize_direct_cloud_upload,
@@ -347,6 +350,31 @@ def api_download_from_ssd(
     )
 
 
+def _cleanup_temp_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+@app.get("/api/ssd/download-folder")
+def api_download_ssd_folder_zip(
+    mount_id: str = Query(...),
+    subpath: str = Query(default=""),
+    _: bool = Depends(verify_auth),
+):
+    """Membungkus 1 folder di SSD beserta subfoldernya ke file .zip lalu mengirimkannya ke HP."""
+    _require_local_pc()
+    zip_path, zip_name = create_ssd_folder_zip(mount_id=mount_id, subpath=subpath)
+    return FileResponse(
+        path=str(zip_path),
+        filename=zip_name,
+        media_type="application/zip",
+        content_disposition_type="attachment",
+        background=BackgroundTask(_cleanup_temp_file, zip_path),
+    )
+
+
 @app.post("/api/ssd/upload")
 def api_upload_to_ssd(
     mount_id: str = Form(...),
@@ -398,6 +426,27 @@ async def api_finalize_cloud_upload(req: FinalizeUploadRequest, _: bool = Depend
 async def api_upload_vault(file: UploadFile = File(...), _: bool = Depends(verify_auth)):
     record = await add_file_to_vault_from_upload(file)
     return {"ok": True, "file": record}
+
+
+@app.get("/api/vault/download-zip")
+async def api_download_vault_zip(
+    folder: str = Query(default=""),
+    category: str = Query(default="all"),
+    q: str = Query(default=""),
+    ids: str = Query(default=""),
+    _: bool = Depends(verify_auth),
+):
+    """Mengunduh 1 folder atau semua file di Cloud Vault sekaligus dalam bentuk .zip."""
+    info = await create_vault_batch_zip(folder_prefix=folder, category=category, query=q, ids_csv=ids)
+    if info["is_cloud_redirect"]:
+        return RedirectResponse(url=info["url"], status_code=302)
+    return FileResponse(
+        path=str(info["path"]),
+        filename=info["name"],
+        media_type="application/zip",
+        content_disposition_type="attachment",
+        background=BackgroundTask(_cleanup_temp_file, info["path"]),
+    )
 
 
 @app.get("/api/vault/download/{file_id}")
